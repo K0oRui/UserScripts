@@ -1,49 +1,67 @@
 # UserScripts
 
-A collection of userscripts for various purposes. Fully compatible with Tampermonkey, Violentmonkey, and ScriptCat.
+Userscripts for Steam, SteamDB, PCGamingWiki and CS.RIN.RU. They install in Tampermonkey, Violentmonkey and ScriptCat.
 
-## Scripts
+## RINLink
 
-### RINLink
+Adds a CS.RIN.RU topic link to Steam store pages, SteamDB app pages and PCGamingWiki articles. RINLink searches cs.rin.ru for the topic that matches the game and points the link at it. A result is cached for 24 hours. When nothing matches, a banner offers to create a topic or search the forum by hand.
 
-Adds CS.RIN.RU topic links to Steam, SteamDB and PCGamingWiki.
+The forum sometimes answers a search with a security check instead of results. RINLink then opens cs.rin.ru in a background tab, shows a verification panel there, and retries the search once the check clears.
 
-**Supported sites:** `store.steampowered.com/app/*`, `steamdb.info/app/*`, `pcgamingwiki.com/wiki/*`
+Supported sites, from the `@match` lines in [`src/rinlink/meta.json`](src/rinlink/meta.json):
 
-[![Install](https://img.shields.io/badge/Install-RINLink-2ea44f?style=for-the-badge)](https://github.com/K0oRui/UserScripts/raw/refs/heads/master/dist/rinlink.user.js)
+| Site         | Match                              |
+| ------------ | ---------------------------------- |
+| Steam store  | `*://store.steampowered.com/app/*` |
+| SteamDB      | `*://steamdb.info/app/*`           |
+| PCGamingWiki | `*://www.pcgamingwiki.com/wiki/*`  |
+| CS.RIN.RU    | `*://cs.rin.ru/*`                  |
 
-**Credits:** K0oRui. Original project by Altansar69, Reddiepoint, and SubZeroPL.
+[![Install RINLink](https://img.shields.io/badge/Install-RINLink-2ea44f?style=for-the-badge)](https://github.com/K0oRui/UserScripts/raw/refs/heads/master/dist/rinlink.user.js)
 
-### SteamDB Emu Tools
+RINLink builds on two earlier projects. RoyalGamer06 and SubZeroPL wrote cs-rin-ru-enhanced-mod, and Altansar69, Reddiepoint and SubZeroPL wrote CS.RIN.RU-Enhanced-external. K0oRui rewrote and maintains this version.
 
-Adds copy buttons to the DLC, supported languages and achievements sections of SteamDB app pages. DLC supports Goldberg, STAR and two ALI213 layouts. Languages and achievements support Goldberg and STAR output. Languages can be downloaded as files, and achievements as JSON or as a ZIP with the icon files.
+## SteamDB Emu Tools
 
-**Supported sites:** `steamdb.info/app/*`
+Adds a copy button to the DLC, supported languages and achievements sections of a SteamDB app page.
 
-[![Install](https://img.shields.io/badge/Install-SteamDB_Emu_Tools-2ea44f?style=for-the-badge)](https://github.com/K0oRui/UserScripts/raw/refs/heads/master/dist/steamdb-emu-tools.user.js)
+The DLC button copies the id and name of every DLC row to the clipboard. You pick one of four formats.
+
+| Choice                   | Line                                             |
+| ------------------------ | ------------------------------------------------ |
+| Goldberg                 | `12345=Name`                                     |
+| STAR                     | `dlc.12345 = Name`                               |
+| ALI213, plain list       | `12345 = Name`                                   |
+| ALI213, numbered entries | `DLC001 = 12345` followed by `DLC001Name = Name` |
+
+The languages button writes one Steam language token per line, such as `english` or `schinese`, and offers to download or copy it. Goldberg and STAR produce the same text. `formatLangStar` is an alias of `formatLangGoldberg` in [`src/steamdb-emu-tools/langs.js`](src/steamdb-emu-tools/langs.js), so the choice only sets the file name, `supported_languages.txt` for Goldberg and `languages.star` for STAR.
+
+The achievements button reads the name, display name, description, hidden flag and icon file names of every achievement. You pick Goldberg or STAR, then one of three outputs. The ZIP holds `achievements.json` and the icons under `steam_settings/` for Goldberg or `STAR/` for STAR, with the icons in `images/` or `icons/`. The JSON download is that JSON on its own, named `achievements.json`. Copy puts it on the clipboard.
+
+Supported site, from the `@match` line in [`src/steamdb-emu-tools/meta.json`](src/steamdb-emu-tools/meta.json): `*://steamdb.info/app/*`.
+
+[![Install SteamDB Emu Tools](https://img.shields.io/badge/Install-SteamDB_Emu_Tools-2ea44f?style=for-the-badge)](https://github.com/K0oRui/UserScripts/raw/refs/heads/master/dist/steamdb-emu-tools.user.js)
 
 ## Build
 
-Source is written as ES modules in `src/<script>/`. `scripts/build.mjs` bundles each entry with esbuild, prepends the `meta.json` block, and formats the result with Prettier.
+Source lives in `src/<script>/` as ES modules. `scripts/build.mjs` bundles each entry with esbuild, prepends the header from `src/<script>/meta.json`, and formats the result with Prettier.
 
 ```bash
 npm install
-npm run build        # check + build
+npm run build        # check, then build
 npm run build:fast   # build only
-npm run build:debug  # debug variants only
+npm run build:debug  # debug bundles only
 ```
 
-Built scripts are written to `dist/` (`<name>.user.js` plus `<name>-debug.user.js`). The static site lives in `docs/` and is copied into `dist/` by the same build.
-
-## Deploy
-
-`dist/` is published to Cloudflare Pages (`wrangler.toml`). The landing page is a static catalog, and the scripts are plain public files that anyone can load directly. If they must stay private, restrict the deployment itself, for example with a Cloudflare Access policy on the `*.pages.dev` hostname.
+A full build writes `dist/<name>.user.js` and `dist/<name>-debug.user.js`. The build overwrites those files and leaves the rest of `dist/` alone, so delete removed bundles by hand.
 
 ## Development
 
 ```bash
 npm run lint          # eslint
 npm run format        # prettier --write .
-npm run check         # format check + lint + tests
-npm test              # unit tests (node --test)
+npm run check         # prettier --check, eslint, node --test
+npm test              # node --test
 ```
+
+`npm run check` is the gate. CI runs it on every push and pull request to `master`, then rebuilds and fails when the rebuild changes `dist/`. A committed bundle has to match a fresh build.
