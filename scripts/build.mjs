@@ -105,13 +105,6 @@ async function buildAll() {
     const scripts = entries.filter(e => e.isDirectory() && !e.name.startsWith('_'))
     for (const dir of scripts) await buildScript(dir.name)
 
-    const docs = path.join(ROOT, 'docs')
-    if (fs.existsSync(docs)) {
-        fs.cpSync(docs, DIST, { recursive: true })
-        console.log(`  copied static site files → ${path.relative(process.cwd(), DIST)}`)
-    } else {
-        console.warn('  no docs/ folder — static site files not regenerated')
-    }
     console.log()
 }
 
