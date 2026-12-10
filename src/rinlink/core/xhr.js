@@ -1,12 +1,9 @@
 import { log } from './logger.js'
 import { parseTopics } from './parsing.js'
+import { evaluatePage } from './page-state.js'
 
 export function detectBlocked(status, body, signals) {
-    const text = body ?? ''
-    if (status === 403 || status === 401) return true
-    if (signals.some(s => text.toLowerCase().includes(s.toLowerCase()))) return true
-    if (!text.includes('pagecontent') && !text.includes('wrapcentre')) return true
-    return false
+    return evaluatePage({ status, body, signals }).blocked
 }
 
 const RE_LOGIN_REQUIRED = /(?:must|need to|have to) (?:be )?log(?:ged)? ?in|only registered users|log(?:ged)? ?in to (?:search|view|access)/i

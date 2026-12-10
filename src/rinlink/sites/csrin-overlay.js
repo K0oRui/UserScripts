@@ -1,5 +1,7 @@
+import { CFG } from '../config.js'
 import { mk } from '../core/dom.js'
 import { log } from '../core/logger.js'
+import { evaluatePage, parseTokenExpiry } from '../core/page-state.js'
 
 /* The bypass tab is styled like the project site so the step reads as part of
    RINLink, not a raw page on another origin. */
@@ -116,6 +118,12 @@ const CSS = `
 }
 `
 
+/* The tab counts as verified only under the same rules the fetcher uses to call
+   a response blocked, plus a security token cookie that has not expired. */
+export function isReady({ html, cookie, now = Date.now() }) {
+    return !evaluatePage({ body: html, signals: CFG.BLOCK_SIGNALS, tokenExpiry: parseTokenExpiry(cookie), now }).blocked
+}
+
 export function createCsRinOverlay({ storage }) {
     return {
         id: 'CsRinOverlay',
@@ -153,12 +161,6 @@ export function createCsRinOverlay({ storage }) {
             document.head.append(style)
             document.documentElement.append(overlay)
 
-            const isReady = () => {
-                const hasMarkers = document.querySelector('#wrapheader, #menubar, #wrapcentre')
-                const hasCookies = !!document.cookie.match(/(?:^|;\s*)securitytoken=/) && !!document.cookie.match(/(?:^|;\s*)securitytoken_expiration=/)
-                return !!(hasMarkers || hasCookies)
-            }
-
             let finished = false
             const stop = () => {
                 finished = true
@@ -192,8 +194,10 @@ export function createCsRinOverlay({ storage }) {
                 setTimeout(dismiss, 4000)
             }
 
+            /* The overlay is attached to documentElement, outside the body, so
+               scanning the body never reads the overlay's own status text. */
             const markerPoll = setInterval(() => {
-                if (isReady()) finish()
+                if (isReady({ html: document.body.outerHTML, cookie: document.cookie })) finish()
             }, 400)
             const poll = setInterval(() => {
                 try {

@@ -1,148 +1,161 @@
 import { log } from './logger.js'
 
-const MAX_ATTEMPTS = 2
+const LOCK_TTL = 90_000
+const MAX_POLL_MS = 30_000
 
 export function createBypass({ storage, cfg, openTab, xhr }) {
-    const runBypass = (url, callback) => {
-        let attempts = 0
+    const releaseLock = () => storage.set('rin:bypass_lock', '0')
+    const sendStatus = (msg, done = false, ok = true) => {
+        try {
+            storage.set('rin:status', JSON.stringify({ message: msg, done, ok, t: Date.now() }))
+        } catch (_) {}
+    }
 
-        const attempt = () => {
-            if (attempts >= MAX_ATTEMPTS) {
-                log.warn('Bypass attempts exhausted — giving up.')
+    const waitForLock = (url, callback) => {
+        const waitStart = Date.now()
+        const waiter = setInterval(() => {
+            const nowLock = parseInt(storage.get('rin:bypass_lock', '0'), 10)
+            const lockReleased = !nowLock || Date.now() - nowLock >= LOCK_TTL
+            const waitedTooLong = Date.now() - waitStart >= LOCK_TTL
+
+            if (!lockReleased && !waitedTooLong) return
+            clearInterval(waiter)
+            log.info(lockReleased ? 'Bypass lock released — retrying XHR.' : 'Gave up waiting — retrying XHR anyway.')
+            xhr.request(url, (blocked, topics, _raw, _transport, guest) => {
+                if (!blocked) {
+                    callback(topics, true, guest)
+                    return
+                }
+                log.warn('Still blocked after waiting for the bypass lock — giving up.')
+                callback([], false, false)
+            })
+        }, cfg.BYPASS_POLL_MS)
+    }
+
+    const openBypassTab = (url, callback) => {
+        storage.set('rin:bypass_lock', String(Date.now()))
+        log.info('Opening bypass tab (lock claimed)...')
+        const tab = openTab(cfg.BASE_URL + '?rin-bypass=1', { active: false, insert: true })
+
+        if (!tab) {
+            releaseLock()
+            log.warn('GM_openInTab failed.')
+            callback([], false, false)
+            return
+        }
+
+        sendStatus('Waiting for security check...')
+
+        const started = Date.now()
+        const maxDelay = Math.max(MAX_POLL_MS, cfg.SEARCH_COOLDOWN_MS)
+        let done = false
+        let busy = false
+        let cleared = false
+        let delay = cfg.SEARCH_COOLDOWN_MS
+        let nextPollAt = started + delay
+        let watch = null
+
+        const stop = () => {
+            done = true
+            clearInterval(watch)
+            releaseLock()
+        }
+
+        const closeTab = ms =>
+            setTimeout(() => {
+                try {
+                    tab.close()
+                } catch (_) {}
+            }, ms)
+
+        const finish = (ok, topics, guest = false) => {
+            if (done) return
+            stop()
+            if (ok) {
+                log.info(`Bypass OK: ${((Date.now() - started) / 1000).toFixed(1)}s, ${topics.length} result(s)`)
+                sendStatus('Access verified — closing tab.', true, true)
+                closeTab(1000)
+                callback(topics, true, guest)
+                return
+            }
+            sendStatus('Verification failed.', true, false)
+            callback([], false, false)
+        }
+
+        const giveUp = (status, warn) => {
+            if (done) return
+            stop()
+            sendStatus(status, true, false)
+            closeTab(3000)
+            log.warn(warn)
+            callback([], false, false)
+        }
+
+        /* The index is cheap and uncached by search flood control; search.php is
+           only requested once the index stops looking challenged. */
+        const poll = () => {
+            busy = true
+            xhr.request(cfg.BASE_URL, (blocked, _topics, _raw, transport) => {
+                if (done || transport || (blocked && !cleared)) {
+                    busy = false
+                    return
+                }
+                xhr.request(url, (stillBlocked, topics, _raw, transport2, guest) => {
+                    busy = false
+                    if (done || transport2) return
+                    if (!stillBlocked) {
+                        finish(true, topics, guest)
+                        return
+                    }
+                    log.info('Search still blocked — waiting before the next poll.')
+                })
+            })
+        }
+
+        watch = setInterval(() => {
+            if (done) return
+
+            if (tab.closed) {
+                stop()
+                log.warn('Bypass tab closed')
                 callback([], false, false)
                 return
             }
-            attempts++
-            const LOCK_TTL = 90_000
-            const JITTER_MS = Math.floor(Math.random() * 600)
 
-            setTimeout(() => {
-                const lock = parseInt(storage.get('rin:bypass_lock', '0'), 10)
-                const age = Date.now() - lock
+            if (Date.now() - started >= cfg.BYPASS_TIMEOUT) {
+                giveUp('Timed out.', 'Bypass timed out')
+                return
+            }
 
-                if (lock && age < LOCK_TTL) {
-                    log.info(`Bypass lock held by another tab (${Math.round(age / 1000)}s) — waiting...`)
-                    const waitStart = Date.now()
-                    const waiter = setInterval(() => {
-                        const nowLock = parseInt(storage.get('rin:bypass_lock', '0'), 10)
-                        const lockReleased = !nowLock || Date.now() - nowLock >= LOCK_TTL
-                        const waitedTooLong = Date.now() - waitStart >= LOCK_TTL
-
-                        if (!lockReleased && !waitedTooLong) return
-                        clearInterval(waiter)
-                        log.info(lockReleased ? 'Bypass lock released — retrying XHR.' : 'Gave up waiting — retrying XHR anyway.')
-                        xhr.request(url, (blocked, topics, _raw, _transport, guest) => {
-                            if (!blocked) {
-                                callback(topics, true, guest)
-                                return
-                            }
-                            log.info('Still blocked after waiting — opening our own bypass tab.')
-                            attempt()
-                        })
-                    }, cfg.BYPASS_POLL_MS)
-                    return
+            if (!cleared) {
+                const clearedTs = parseInt(storage.get('rin:cleared', ''), 10)
+                if (!Number.isNaN(clearedTs) && clearedTs >= started) {
+                    cleared = true
+                    if (!busy) nextPollAt = 0
                 }
+            }
 
-                storage.set('rin:bypass_lock', String(Date.now()))
-                log.info('Opening bypass tab (lock claimed)...')
-                const tab = openTab(cfg.BASE_URL + '?rin-bypass=1', { active: false, insert: true })
+            if (busy || Date.now() < nextPollAt) return
+            nextPollAt = Date.now() + delay
+            delay = Math.min(delay * 2, maxDelay)
+            poll()
+        }, cfg.BYPASS_POLL_MS)
+    }
 
-                const releaseLock = () => storage.set('rin:bypass_lock', '0')
-                const sendStatus = (msg, done = false, ok = true) => {
-                    try {
-                        storage.set('rin:status', JSON.stringify({ message: msg, done, ok, t: Date.now() }))
-                    } catch (_) {}
-                }
+    const runBypass = (url, callback) => {
+        const jitter = Math.floor(Math.random() * 600)
+        setTimeout(() => {
+            const lock = parseInt(storage.get('rin:bypass_lock', '0'), 10)
+            const age = Date.now() - lock
 
-                if (!tab) {
-                    releaseLock()
-                    log.warn('GM_openInTab failed.')
-                    callback([], false, false)
-                    return
-                }
+            if (lock && age < LOCK_TTL) {
+                log.info(`Bypass lock held by another tab (${Math.round(age / 1000)}s) — waiting...`)
+                waitForLock(url, callback)
+                return
+            }
 
-                sendStatus('Waiting for security check...')
-
-                let done = false
-                const started = Date.now()
-                let polls = 0
-
-                const finish = (ok, topics, guest = false) => {
-                    if (done) return
-                    done = true
-                    clearInterval(poll)
-                    releaseLock()
-                    if (ok) {
-                        log.info(`Bypass OK: ${((Date.now() - started) / 1000).toFixed(1)}s, ${topics.length} result(s)`)
-                        sendStatus('Access verified — closing tab.', true, true)
-                        setTimeout(() => {
-                            try {
-                                tab.close()
-                            } catch (_) {}
-                        }, 1000)
-                        callback(topics, true, guest)
-                    } else {
-                        sendStatus('Verification failed.', true, false)
-                        callback([], false, false)
-                    }
-                }
-
-                const poll = setInterval(() => {
-                    if (done) return
-
-                    if (tab.closed) {
-                        done = true
-                        clearInterval(poll)
-                        releaseLock()
-                        log.warn('Bypass tab closed')
-                        callback([], false, false)
-                        return
-                    }
-
-                    if (Date.now() - started >= cfg.BYPASS_TIMEOUT) {
-                        done = true
-                        clearInterval(poll)
-                        releaseLock()
-                        sendStatus('Timed out.', true, false)
-                        setTimeout(() => {
-                            try {
-                                tab.close()
-                            } catch (_) {}
-                        }, 3000)
-                        log.warn('Bypass timed out')
-                        callback([], false, false)
-                        return
-                    }
-
-                    const clearedRaw = storage.get('rin:cleared', '')
-                    const clearedTs = parseInt(clearedRaw, 10)
-                    const cleared = clearedRaw && !Number.isNaN(clearedTs) && clearedTs >= started
-                    polls++
-
-                    if (!cleared && polls % 3 !== 0) return
-
-                    xhr.request(url, (stillBlocked, topics, _raw, transport, guest) => {
-                        if (done) return
-                        if (transport) return
-                        if (stillBlocked && !cleared) return
-                        if (!stillBlocked) {
-                            finish(true, topics, guest)
-                        } else {
-                            xhr.request(url, (b2, t2, _raw2, transport2, guest2) => {
-                                if (transport2) return
-                                if (!b2) finish(true, t2, guest2)
-                                else {
-                                    finish(false, [])
-                                    log.warn('Still blocked after bypass')
-                                }
-                            })
-                        }
-                    })
-                }, cfg.BYPASS_POLL_MS)
-            }, JITTER_MS)
-        }
-
-        attempt()
+            openBypassTab(url, callback)
+        }, jitter)
     }
 
     return { run: runBypass }
