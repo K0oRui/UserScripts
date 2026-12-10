@@ -4,7 +4,7 @@ Userscripts for Steam, SteamDB, PCGamingWiki and CS.RIN.RU. They install in Tamp
 
 ## RINLink
 
-Adds a "View on CS.RIN.RU" button to Steam store pages, SteamDB app pages and PCGamingWiki articles. The button searches cs.rin.ru for the topic that matches the game and links to it. RINLink caches the result for 24 hours. When nothing matches, a banner offers to create a topic or search the forum by hand.
+Adds a CS.RIN.RU topic link to Steam store pages, SteamDB app pages and PCGamingWiki articles. RINLink searches cs.rin.ru for the topic that matches the game and points the link at it. A result is cached for 24 hours. When nothing matches, a banner offers to create a topic or search the forum by hand.
 
 The forum sometimes answers a search with a security check instead of results. RINLink then opens cs.rin.ru in a background tab, shows a verification panel there, and retries the search once the check clears.
 
@@ -36,7 +36,7 @@ The DLC button copies the id and name of every DLC row to the clipboard. You pic
 
 The languages button writes one Steam language token per line, such as `english` or `schinese`, and offers to download or copy it. Goldberg and STAR produce the same text. `formatLangStar` is an alias of `formatLangGoldberg` in [`src/steamdb-emu-tools/langs.js`](src/steamdb-emu-tools/langs.js), so the choice only sets the file name, `supported_languages.txt` for Goldberg and `languages.star` for STAR.
 
-The achievements button reads the name, display name, description, hidden flag and icon file names of every achievement. You pick Goldberg or STAR, then one of three outputs. The ZIP holds `achievements.json` and the icons under `steam_settings/` for Goldberg or `STAR/` for STAR, with the icons in `images/` or `icons/`. The JSON download is the same file on its own, named `achievements.json`. Copy puts it on the clipboard.
+The achievements button reads the name, display name, description, hidden flag and icon file names of every achievement. You pick Goldberg or STAR, then one of three outputs. The ZIP holds `achievements.json` and the icons under `steam_settings/` for Goldberg or `STAR/` for STAR, with the icons in `images/` or `icons/`. The JSON download is that JSON on its own, named `achievements.json`. Copy puts it on the clipboard.
 
 Supported site, from the `@match` line in [`src/steamdb-emu-tools/meta.json`](src/steamdb-emu-tools/meta.json): `*://steamdb.info/app/*`.
 
