@@ -28,7 +28,7 @@ function make({ lock = '0', cleared = '', tab = null, blocked = false } = {}) {
             cb(blocked, blocked ? [] : TOPICS)
         },
     }
-    const cfg = { BASE_URL: 'https://cs.rin.ru/forum/', BYPASS_POLL_MS: 5, BYPASS_TIMEOUT: 40 }
+    const cfg = { BASE_URL: 'https://cs.rin.ru/forum/', BYPASS_POLL_MS: 5, BYPASS_TIMEOUT: 2000 }
     return { bypass: createBypass({ storage, cfg, openTab, xhr }), storage, map, opened, xhr }
 }
 
