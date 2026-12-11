@@ -10,6 +10,8 @@ const DIST = path.join(ROOT, 'dist')
 
 const DEBUG = process.argv.includes('--debug')
 
+const written = new Set()
+
 function readDir(dir) {
     try {
         return fs.readdirSync(dir, { withFileTypes: true })
@@ -74,6 +76,7 @@ async function writeScript(scriptDir, outName, meta, debug) {
     const outPath = path.join(DIST, outName)
     fs.mkdirSync(DIST, { recursive: true })
     fs.writeFileSync(outPath, output, 'utf-8')
+    written.add(outPath)
     console.log(`  built "${meta.name}${debug ? ' Debug' : ''}" → ${path.relative(process.cwd(), outPath)} (${output.length} bytes)`)
 }
 
@@ -104,11 +107,25 @@ async function buildScript(scriptName) {
     await writeScript(scriptDir, `${baseName}-debug.user.js`, meta, true)
 }
 
+/* dist/ is the published artifact. Anything this build did not write is a
+   bundle left behind by a renamed or deleted script, so a full build removes
+   it instead of serving it forever. */
+function pruneDist() {
+    for (const entry of readDir(DIST)) {
+        if (!entry.isFile() || !entry.name.endsWith('.user.js')) continue
+        const outPath = path.join(DIST, entry.name)
+        if (written.has(outPath)) continue
+        fs.rmSync(outPath)
+        console.log(`  removed stale ${entry.name}`)
+    }
+}
+
 async function buildAll() {
     console.log(`\n  building userscripts from ${path.relative(process.cwd(), SRC)}${DEBUG ? ' [DEBUG]' : ''}\n`)
     const entries = readDir(SRC)
     const scripts = entries.filter(e => e.isDirectory() && !e.name.startsWith('_'))
     for (const dir of scripts) await buildScript(dir.name)
+    if (!DEBUG) pruneDist()
 
     console.log()
 }
