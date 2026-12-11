@@ -3,20 +3,20 @@ import { log } from './logger.js'
 const LOCK_TTL = 90_000
 const MAX_POLL_MS = 30_000
 
-export function createBypass({ storage, cfg, openTab, xhr }) {
+export function createBypass({ storage, cfg, openTab, xhr, random = Math.random, now = Date.now }) {
     const releaseLock = () => storage.set('rin:bypass_lock', '0')
     const sendStatus = (msg, done = false, ok = true) => {
         try {
-            storage.set('rin:status', JSON.stringify({ message: msg, done, ok, t: Date.now() }))
+            storage.set('rin:status', JSON.stringify({ message: msg, done, ok, t: now() }))
         } catch (_) {}
     }
 
     const waitForLock = (url, callback) => {
-        const waitStart = Date.now()
+        const waitStart = now()
         const waiter = setInterval(() => {
             const nowLock = parseInt(storage.get('rin:bypass_lock', '0'), 10)
-            const lockReleased = !nowLock || Date.now() - nowLock >= LOCK_TTL
-            const waitedTooLong = Date.now() - waitStart >= LOCK_TTL
+            const lockReleased = !nowLock || now() - nowLock >= LOCK_TTL
+            const waitedTooLong = now() - waitStart >= LOCK_TTL
 
             if (!lockReleased && !waitedTooLong) return
             clearInterval(waiter)
@@ -33,8 +33,8 @@ export function createBypass({ storage, cfg, openTab, xhr }) {
     }
 
     const openBypassTab = (url, callback) => {
-        storage.set('rin:bypass_lock', String(Date.now()))
-        storage.set(cfg.BYPASS_KEY, String(Date.now()))
+        storage.set('rin:bypass_lock', String(now()))
+        storage.set(cfg.BYPASS_KEY, String(now()))
         log.info('Opening bypass tab (lock claimed)...')
         const tab = openTab(cfg.BASE_URL, { active: false, insert: true })
 
@@ -48,7 +48,7 @@ export function createBypass({ storage, cfg, openTab, xhr }) {
 
         sendStatus('Waiting for security check...')
 
-        const started = Date.now()
+        const started = now()
         const maxDelay = Math.max(MAX_POLL_MS, cfg.SEARCH_COOLDOWN_MS)
         let done = false
         let busy = false
@@ -75,7 +75,7 @@ export function createBypass({ storage, cfg, openTab, xhr }) {
             if (done) return
             stop()
             if (ok) {
-                log.info(`Bypass OK: ${((Date.now() - started) / 1000).toFixed(1)}s, ${topics.length} result(s)`)
+                log.info(`Bypass OK: ${((now() - started) / 1000).toFixed(1)}s, ${topics.length} result(s)`)
                 sendStatus('Access verified — closing tab.', true, true)
                 closeTab(1000)
                 callback(topics, true, guest)
@@ -125,7 +125,7 @@ export function createBypass({ storage, cfg, openTab, xhr }) {
                 return
             }
 
-            if (Date.now() - started >= cfg.BYPASS_TIMEOUT) {
+            if (now() - started >= cfg.BYPASS_TIMEOUT) {
                 giveUp('Timed out.', 'Bypass timed out')
                 return
             }
@@ -138,18 +138,18 @@ export function createBypass({ storage, cfg, openTab, xhr }) {
                 }
             }
 
-            if (busy || Date.now() < nextPollAt) return
-            nextPollAt = Date.now() + delay
+            if (busy || now() < nextPollAt) return
+            nextPollAt = now() + delay
             delay = Math.min(delay * 2, maxDelay)
             poll()
         }, cfg.BYPASS_POLL_MS)
     }
 
     const runBypass = (url, callback) => {
-        const jitter = Math.floor(Math.random() * 600)
+        const jitter = Math.floor(random() * 600)
         setTimeout(() => {
             const lock = parseInt(storage.get('rin:bypass_lock', '0'), 10)
-            const age = Date.now() - lock
+            const age = now() - lock
 
             if (lock && age < LOCK_TTL) {
                 log.info(`Bypass lock held by another tab (${Math.round(age / 1000)}s) — waiting...`)

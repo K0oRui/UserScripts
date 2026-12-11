@@ -402,22 +402,24 @@ ${o.stack}`
     cfg,
     openTab: openTab2,
     xhr: xhr2,
+    random = Math.random,
+    now = Date.now,
   }) {
     const releaseLock = () => storage2.set("rin:bypass_lock", "0");
     const sendStatus = (msg, done = false, ok = true) => {
       try {
         storage2.set(
           "rin:status",
-          JSON.stringify({ message: msg, done, ok, t: Date.now() }),
+          JSON.stringify({ message: msg, done, ok, t: now() }),
         );
       } catch (_) {}
     };
     const waitForLock = (url, callback) => {
-      const waitStart = Date.now();
+      const waitStart = now();
       const waiter = setInterval(() => {
         const nowLock = parseInt(storage2.get("rin:bypass_lock", "0"), 10);
-        const lockReleased = !nowLock || Date.now() - nowLock >= LOCK_TTL;
-        const waitedTooLong = Date.now() - waitStart >= LOCK_TTL;
+        const lockReleased = !nowLock || now() - nowLock >= LOCK_TTL;
+        const waitedTooLong = now() - waitStart >= LOCK_TTL;
         if (!lockReleased && !waitedTooLong) return;
         clearInterval(waiter);
         log.info(
@@ -438,8 +440,8 @@ ${o.stack}`
       }, cfg.BYPASS_POLL_MS);
     };
     const openBypassTab = (url, callback) => {
-      storage2.set("rin:bypass_lock", String(Date.now()));
-      storage2.set(cfg.BYPASS_KEY, String(Date.now()));
+      storage2.set("rin:bypass_lock", String(now()));
+      storage2.set(cfg.BYPASS_KEY, String(now()));
       log.info("Opening bypass tab (lock claimed)...");
       const tab = openTab2(cfg.BASE_URL, { active: false, insert: true });
       if (!tab) {
@@ -450,7 +452,7 @@ ${o.stack}`
         return;
       }
       sendStatus("Waiting for security check...");
-      const started = Date.now();
+      const started = now();
       const maxDelay = Math.max(MAX_POLL_MS, cfg.SEARCH_COOLDOWN_MS);
       let done = false;
       let busy = false;
@@ -475,7 +477,7 @@ ${o.stack}`
         stop();
         if (ok) {
           log.info(
-            `Bypass OK: ${((Date.now() - started) / 1e3).toFixed(1)}s, ${topics.length} result(s)`,
+            `Bypass OK: ${((now() - started) / 1e3).toFixed(1)}s, ${topics.length} result(s)`,
           );
           sendStatus("Access verified — closing tab.", true, true);
           closeTab(1e3);
@@ -522,7 +524,7 @@ ${o.stack}`
           callback([], false, false);
           return;
         }
-        if (Date.now() - started >= cfg.BYPASS_TIMEOUT) {
+        if (now() - started >= cfg.BYPASS_TIMEOUT) {
           giveUp("Timed out.", "Bypass timed out");
           return;
         }
@@ -533,17 +535,17 @@ ${o.stack}`
             if (!busy) nextPollAt = 0;
           }
         }
-        if (busy || Date.now() < nextPollAt) return;
-        nextPollAt = Date.now() + delay;
+        if (busy || now() < nextPollAt) return;
+        nextPollAt = now() + delay;
         delay = Math.min(delay * 2, maxDelay);
         poll();
       }, cfg.BYPASS_POLL_MS);
     };
     const runBypass = (url, callback) => {
-      const jitter = Math.floor(Math.random() * 600);
+      const jitter = Math.floor(random() * 600);
       setTimeout(() => {
         const lock = parseInt(storage2.get("rin:bypass_lock", "0"), 10);
-        const age = Date.now() - lock;
+        const age = now() - lock;
         if (lock && age < LOCK_TTL) {
           log.info(
             `Bypass lock held by another tab (${Math.round(age / 1e3)}s) — waiting...`,
