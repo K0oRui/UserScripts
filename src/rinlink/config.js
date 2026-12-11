@@ -17,6 +17,7 @@ export const CFG = {
     TAG_BLACKLIST: /^(go to page.*|info|locked|\d+)$/i,
     BYPASS_POLL_MS: 500,
     BYPASS_TIMEOUT: 60_000,
+    BYPASS_KEY: 'rin:bypass_open',
     CREATE_URL: 'https://cs.rin.ru/forum/posting.php?mode=post&f=10',
     LOG_LEVEL: 'info',
     XHR_TIMEOUT_MS: 8_000,
@@ -24,4 +25,11 @@ export const CFG = {
     SEARCH_COOLDOWN_MS: 4_000,
     CACHE_TTL: 24 * 60 * 60 * 1000,
     CACHE_KEY: id => `rin:cache:${id}`,
+    /* Where each site handler mounts its button. The router logs a page that
+       matches a site but lacks the element the handler needs. */
+    MOUNT: {
+        Steam: '.apphub_OtherSiteInfo',
+        SteamDB: 'nav.app-links',
+        PCGamingWiki: '.template-infobox-icons, .infobox-icons',
+    },
 }

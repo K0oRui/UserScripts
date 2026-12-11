@@ -17,8 +17,10 @@ function make({ lock = '0', cleared = '', tab = null, blocked = false } = {}) {
         delete: k => void map.delete(k),
     }
     const opened = { calls: 0 }
-    const openTab = () => {
+    const openTab = url => {
         opened.calls++
+        opened.url = url
+        opened.armed = map.get('rin:bypass_open')
         return tab
     }
     const xhr = {
@@ -28,7 +30,7 @@ function make({ lock = '0', cleared = '', tab = null, blocked = false } = {}) {
             cb(blocked, blocked ? [] : TOPICS)
         },
     }
-    const cfg = { BASE_URL: 'https://cs.rin.ru/forum/', BYPASS_POLL_MS: 5, BYPASS_TIMEOUT: 2000 }
+    const cfg = { BASE_URL: 'https://cs.rin.ru/forum/', BYPASS_POLL_MS: 5, BYPASS_TIMEOUT: 2000, BYPASS_KEY: 'rin:bypass_open' }
     return { bypass: createBypass({ storage, cfg, openTab, xhr }), storage, map, opened, xhr }
 }
 
@@ -50,6 +52,7 @@ test('gives up and releases the lock when the bypass tab closes', async () => {
 
     assert.deepEqual(topics, [])
     assert.equal(h.map.get('rin:bypass_lock'), '0')
+    assert.equal(h.map.has('rin:bypass_open'), false)
 })
 
 test('reads the results as soon as the verify tab reports success', async () => {
@@ -65,6 +68,17 @@ test('reads the results as soon as the verify tab reports success', async () => 
 
     assert.deepEqual(topics, TOPICS)
     assert.ok(h.xhr.calls >= 1)
+})
+
+test('opens the plain forum index, armed through stored state instead of a query parameter', async () => {
+    const tab = { closed: false, close() {} }
+    const h = make({ tab, cleared: String(Date.now() + 10_000) })
+
+    assert.deepEqual(await runBypass(h.bypass), TOPICS)
+    assert.equal(h.opened.url, 'https://cs.rin.ru/forum/')
+    assert.ok(!h.opened.url.includes('rin-bypass'), 'the trigger must not travel in the url')
+    assert.ok(h.opened.armed, 'the stored value must be written before the tab opens')
+    assert.equal(h.map.has('rin:bypass_open'), false, 'the stored value must be cleared when the attempt ends')
 })
 
 const SEARCH_URL = 'https://cs.rin.ru/forum/search.php?keywords=x'
@@ -84,7 +98,7 @@ function fakeClock({ cleared = '' } = {}) {
             cb(true, [])
         },
     }
-    const cfg = { BASE_URL: 'https://cs.rin.ru/forum/', BYPASS_POLL_MS: 500, BYPASS_TIMEOUT: 60_000, SEARCH_COOLDOWN_MS: 4000 }
+    const cfg = { BASE_URL: 'https://cs.rin.ru/forum/', BYPASS_POLL_MS: 500, BYPASS_TIMEOUT: 60_000, SEARCH_COOLDOWN_MS: 4000, BYPASS_KEY: 'rin:bypass_open' }
     const bypass = createBypass({ storage, cfg, openTab: () => ({ closed: false, close() {} }), xhr })
     return { bypass, cfg, hits }
 }
