@@ -288,24 +288,25 @@ ${o.stack}`
   function createXhr(cfg) {
     let _active = 0;
     const _queue = [];
-    const request = (url, callback) => {
-      if (_active >= cfg.XHR_CONCURRENCY) {
-        _queue.push({ url, callback });
+    const start = (job) => {
+      if (job.aborted) {
+        drain();
         return;
       }
       _active++;
+      job.started = true;
       const done = (blocked, topics, raw, transport = false, guest = false) => {
+        if (job.settled) return;
+        job.settled = true;
         _active--;
-        if (_queue.length) {
-          const n = _queue.shift();
-          request(n.url, n.callback);
-        }
-        callback(blocked, topics, raw, transport, guest);
+        drain();
+        job.callback(blocked, topics, raw, transport, guest);
       };
+      const failed = () => done(false, [], "", true);
       try {
-        GM_xmlhttpRequest({
+        job.handle = GM_xmlhttpRequest({
           method: "GET",
-          url,
+          url: job.url,
           withCredentials: true,
           timeout: cfg.XHR_TIMEOUT_MS,
           headers: {
@@ -318,10 +319,10 @@ ${o.stack}`
           },
           ontimeout() {
             log.warn("XHR timeout");
-            done(false, [], "", true);
+            failed();
           },
           onabort() {
-            done(false, [], "", true);
+            failed();
           },
           onload(r) {
             const raw = r.responseText ?? "";
@@ -339,13 +340,46 @@ ${o.stack}`
           },
           onerror() {
             log.warn("Network error");
-            done(false, [], "", true);
+            failed();
           },
         });
       } catch (e) {
         log.error("GM_xmlhttpRequest error:", e);
-        done(false, [], "", true);
+        failed();
       }
+    };
+    const drain = () => {
+      while (_active < cfg.XHR_CONCURRENCY && _queue.length) {
+        const job = _queue.shift();
+        if (job.aborted) continue;
+        start(job);
+        return;
+      }
+    };
+    const request = (url, callback) => {
+      const job = {
+        url,
+        callback,
+        started: false,
+        settled: false,
+        aborted: false,
+        handle: null,
+      };
+      if (_active >= cfg.XHR_CONCURRENCY) _queue.push(job);
+      else start(job);
+      return {
+        abort() {
+          if (job.settled || job.aborted) return;
+          job.aborted = true;
+          if (!job.started) return;
+          job.settled = true;
+          _active--;
+          try {
+            job.handle?.abort?.();
+          } catch (_) {}
+          drain();
+        },
+      };
     };
     return { request };
   }
@@ -766,7 +800,43 @@ ${o.stack}`
     const _inFlight = /* @__PURE__ */ new Map();
     const _verifyPending = /* @__PURE__ */ new Set();
     const _generation = /* @__PURE__ */ new Map();
+    const _pending = /* @__PURE__ */ new Map();
+    let _generationCounter = 0;
     const _cacheable = (appId) => appId !== null && appId !== void 0;
+    const _bump = (appId) => {
+      const generation = ++_generationCounter;
+      _generation.set(appId, generation);
+      return generation;
+    };
+    const _abort = (appId) => {
+      const handles = _pending.get(appId);
+      _pending.delete(appId);
+      if (!handles) return;
+      for (const handle of handles) {
+        try {
+          handle.abort();
+        } catch (_) {}
+      }
+    };
+    const _request = (appId, url, callback) => {
+      let handles = null;
+      let settled = false;
+      const handle = xhr2.request(url, (...args) => {
+        settled = true;
+        if (handles) {
+          handles.delete(handle);
+          if (!handles.size) _pending.delete(appId);
+        }
+        callback(...args);
+      });
+      if (settled || typeof handle?.abort !== "function") return;
+      handles = _pending.get(appId);
+      if (!handles) {
+        handles = /* @__PURE__ */ new Set();
+        _pending.set(appId, handles);
+      }
+      handles.add(handle);
+    };
     const _showVerify = (btn, onVerify) => {
       ui2.showVerify(
         btn,
@@ -778,11 +848,22 @@ ${o.stack}`
       for (const w of waiters) if (w.resolve) w.resolve(result);
     };
     const _cancel = (appId) => {
-      _generation.set(appId, (_generation.get(appId) ?? 0) + 1);
+      _bump(appId);
+      _abort(appId);
       const waiters = _inFlight.get(appId);
       if (!waiters) return;
       _inFlight.delete(appId);
       _settle(waiters, { status: "cancelled" });
+    };
+    const _cancelAll = () => {
+      for (const appId of /* @__PURE__ */ new Set([
+        ..._inFlight.keys(),
+        ..._pending.keys(),
+      ]))
+        _cancel(appId);
+      _resolvedUrls.clear();
+      _verifyPending.clear();
+      _generation.clear();
     };
     const _refetch = (appId, btn, appName, hint) => {
       cache2.clear(appId);
@@ -896,14 +977,14 @@ ${o.stack}`
       log.info(`${label}: appId ${appId}${appName ? ` "${appName}"` : ""}`);
       const [appIdSearch, titleSearch] = buildSearches(appId, appName);
       const pageId = hint?.fromPage && appId ? appId : null;
-      const generation = (_generation.get(appId) ?? 0) + 1;
-      _generation.set(appId, generation);
+      const generation = _bump(appId);
       let done = false;
       let sawGuest = false;
+      const stale = () => (_generation.get(appId) ?? 0) !== generation;
       const settle = (fn) => {
         if (done) return;
         done = true;
-        if ((_generation.get(appId) ?? 0) !== generation) return;
+        if (stale()) return;
         fn();
       };
       const onBlocked = (reason = "Blocked, verify needed") => {
@@ -927,9 +1008,13 @@ ${o.stack}`
         });
       };
       const checkTopic = (topic, cb) => {
+        if (stale()) {
+          cb(false);
+          return;
+        }
         const url = resolveTopicUrl(topic.getAttribute("href") || topic.href);
         log.info(`  → check ${url}`);
-        xhr2.request(url, (isBlocked, _topics, raw, transport) => {
+        _request(appId, url, (isBlocked, _topics, raw, transport) => {
           if (isBlocked || transport) {
             log.warn("  Topic check unavailable");
             cb(false);
@@ -984,8 +1069,12 @@ ${o.stack}`
       }
       const runLeg = ({ url, appIdSearch: isAppIdSearch }) =>
         new Promise((resolve) => {
+          if (stale()) {
+            resolve();
+            return;
+          }
           log.info(`  → ${url}`);
-          xhr2.request(url, (isBlocked, topics, raw, transport, guest) => {
+          _request(appId, url, (isBlocked, topics, raw, transport, guest) => {
             if (guest) sawGuest = true;
             if (done) {
               resolve();
@@ -1056,64 +1145,71 @@ ${o.stack}`
       const runForced = (leg) => {
         let attempts = 0;
         const attempt = () => {
-          if (done) return;
+          if (done || stale()) return;
           log.info(`  → (${force}) ${leg.url}`);
-          xhr2.request(leg.url, (isBlocked, topics, raw, transport, guest) => {
-            if (guest) sawGuest = true;
-            if (done) return;
-            if (isBlocked) {
-              settle(() => {
-                _diagnosticStop(appId, "verify", "blocked");
-                log.warn(`Forced ${force} search blocked`);
-              });
-              return;
-            }
-            if (transport) {
-              settle(() => _diagnosticStop(appId, "error", "transport"));
-              return;
-            }
-            if (RE_SEARCH_UNAVAILABLE.test(raw ?? "")) {
-              attempts++;
-              if (attempts > MAX_FLOOD_RETRIES) {
-                settle(() => _diagnosticStop(appId, "error", "flood"));
-                return;
-              }
-              log.warn("  Search unavailable — waiting before retry");
-              setTimeout(attempt, cfg.SEARCH_COOLDOWN_MS);
-              return;
-            }
-            if (!topics.length) log.info(`  → ${_emptyNote(raw)}`);
-            const best = pickBestTopic(topics, appName, leg.appIdSearch);
-            if (best) {
-              if (!leg.appIdSearch && _needsTopicCheck(appId, appName, best)) {
-                checkTopic(best, (ok) => {
-                  if (done) return;
-                  if (ok) {
-                    settle(() => _finish(appId, appName, best));
-                    return;
-                  }
-                  settle(() =>
-                    _diagnosticStop(appId, "notfound", "appid-mismatch"),
-                  );
+          _request(
+            appId,
+            leg.url,
+            (isBlocked, topics, raw, transport, guest) => {
+              if (guest) sawGuest = true;
+              if (done) return;
+              if (isBlocked) {
+                settle(() => {
+                  _diagnosticStop(appId, "verify", "blocked");
+                  log.warn(`Forced ${force} search blocked`);
                 });
                 return;
               }
-              settle(() => _finish(appId, appName, best));
-              return;
-            }
-            settle(() =>
-              _diagnosticStop(
-                appId,
-                sawGuest ? "login" : "notfound",
-                sawGuest ? "guest" : "empty",
-              ),
-            );
-          });
+              if (transport) {
+                settle(() => _diagnosticStop(appId, "error", "transport"));
+                return;
+              }
+              if (RE_SEARCH_UNAVAILABLE.test(raw ?? "")) {
+                attempts++;
+                if (attempts > MAX_FLOOD_RETRIES) {
+                  settle(() => _diagnosticStop(appId, "error", "flood"));
+                  return;
+                }
+                log.warn("  Search unavailable — waiting before retry");
+                setTimeout(attempt, cfg.SEARCH_COOLDOWN_MS);
+                return;
+              }
+              if (!topics.length) log.info(`  → ${_emptyNote(raw)}`);
+              const best = pickBestTopic(topics, appName, leg.appIdSearch);
+              if (best) {
+                if (
+                  !leg.appIdSearch &&
+                  _needsTopicCheck(appId, appName, best)
+                ) {
+                  checkTopic(best, (ok) => {
+                    if (done) return;
+                    if (ok) {
+                      settle(() => _finish(appId, appName, best));
+                      return;
+                    }
+                    settle(() =>
+                      _diagnosticStop(appId, "notfound", "appid-mismatch"),
+                    );
+                  });
+                  return;
+                }
+                settle(() => _finish(appId, appName, best));
+                return;
+              }
+              settle(() =>
+                _diagnosticStop(
+                  appId,
+                  sawGuest ? "login" : "notfound",
+                  sawGuest ? "guest" : "empty",
+                ),
+              );
+            },
+          );
         };
         attempt();
       };
       const runFirstPass = async () => {
-        if (done) return;
+        if (done || stale()) return;
         runFirstPass.attempts = (runFirstPass.attempts ?? 0) + 1;
         const [a, b] = await Promise.all([
           runLeg(appIdSearch),
@@ -1281,14 +1377,10 @@ ${o.stack}`
       }),
       clearCache(appIds) {
         for (const id of appIds) cache2.clear(id);
-        for (const id of [..._inFlight.keys()]) _cancel(id);
-        _resolvedUrls.clear();
-        _verifyPending.clear();
+        _cancelAll();
       },
       refetchAll() {
-        for (const id of [..._inFlight.keys()]) _cancel(id);
-        _resolvedUrls.clear();
-        _verifyPending.clear();
+        _cancelAll();
       },
       notFound: _notFound,
     };

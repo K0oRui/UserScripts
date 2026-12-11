@@ -52,8 +52,49 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
     const _inFlight = new Map()
     const _verifyPending = new Set()
     const _generation = new Map()
+    const _pending = new Map()
+    let _generationCounter = 0
 
     const _cacheable = appId => appId !== null && appId !== undefined
+
+    /* Generations come from one counter, so a number is never handed out twice
+       and a cleared entry cannot let a stale callback pass the check. */
+    const _bump = appId => {
+        const generation = ++_generationCounter
+        _generation.set(appId, generation)
+        return generation
+    }
+
+    const _abort = appId => {
+        const handles = _pending.get(appId)
+        _pending.delete(appId)
+        if (!handles) return
+        for (const handle of handles) {
+            try {
+                handle.abort()
+            } catch (_) {}
+        }
+    }
+
+    const _request = (appId, url, callback) => {
+        let handles = null
+        let settled = false
+        const handle = xhr.request(url, (...args) => {
+            settled = true
+            if (handles) {
+                handles.delete(handle)
+                if (!handles.size) _pending.delete(appId)
+            }
+            callback(...args)
+        })
+        if (settled || typeof handle?.abort !== 'function') return
+        handles = _pending.get(appId)
+        if (!handles) {
+            handles = new Set()
+            _pending.set(appId, handles)
+        }
+        handles.add(handle)
+    }
 
     const _showVerify = (btn, onVerify) => {
         ui.showVerify(btn, onVerify, location.hostname.includes('pcgamingwiki.com'))
@@ -64,11 +105,19 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
     }
 
     const _cancel = appId => {
-        _generation.set(appId, (_generation.get(appId) ?? 0) + 1)
+        _bump(appId)
+        _abort(appId)
         const waiters = _inFlight.get(appId)
         if (!waiters) return
         _inFlight.delete(appId)
         _settle(waiters, { status: 'cancelled' })
+    }
+
+    const _cancelAll = () => {
+        for (const appId of new Set([..._inFlight.keys(), ..._pending.keys()])) _cancel(appId)
+        _resolvedUrls.clear()
+        _verifyPending.clear()
+        _generation.clear()
     }
 
     const _refetch = (appId, btn, appName, hint) => {
@@ -199,15 +248,16 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
            keeps the title match, which is why the title leg still answers the page
            and its result is shown without being cached. */
         const pageId = hint?.fromPage && appId ? appId : null
-        const generation = (_generation.get(appId) ?? 0) + 1
-        _generation.set(appId, generation)
+        const generation = _bump(appId)
         let done = false
         let sawGuest = false
+
+        const stale = () => (_generation.get(appId) ?? 0) !== generation
 
         const settle = fn => {
             if (done) return
             done = true
-            if ((_generation.get(appId) ?? 0) !== generation) return
+            if (stale()) return
             fn()
         }
 
@@ -230,9 +280,13 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
         }
 
         const checkTopic = (topic, cb) => {
+            if (stale()) {
+                cb(false)
+                return
+            }
             const url = resolveTopicUrl(topic.getAttribute('href') || topic.href)
             log.info(`  → check ${url}`)
-            xhr.request(url, (isBlocked, _topics, raw, transport) => {
+            _request(appId, url, (isBlocked, _topics, raw, transport) => {
                 if (isBlocked || transport) {
                     log.warn('  Topic check unavailable')
                     cb(false)
@@ -277,8 +331,12 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
 
         const runLeg = ({ url, appIdSearch: isAppIdSearch }) =>
             new Promise(resolve => {
+                if (stale()) {
+                    resolve()
+                    return
+                }
                 log.info(`  → ${url}`)
-                xhr.request(url, (isBlocked, topics, raw, transport, guest) => {
+                _request(appId, url, (isBlocked, topics, raw, transport, guest) => {
                     if (guest) sawGuest = true
                     if (done) {
                         resolve()
@@ -350,9 +408,9 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
         const runForced = leg => {
             let attempts = 0
             const attempt = () => {
-                if (done) return
+                if (done || stale()) return
                 log.info(`  → (${force}) ${leg.url}`)
-                xhr.request(leg.url, (isBlocked, topics, raw, transport, guest) => {
+                _request(appId, leg.url, (isBlocked, topics, raw, transport, guest) => {
                     if (guest) sawGuest = true
                     if (done) return
                     if (isBlocked) {
@@ -400,7 +458,7 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
         }
 
         const runFirstPass = async () => {
-            if (done) return
+            if (done || stale()) return
             runFirstPass.attempts = (runFirstPass.attempts ?? 0) + 1
             const [a, b] = await Promise.all([runLeg(appIdSearch), runLeg(titleSearch)])
             if (done) return
@@ -532,14 +590,10 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
         }),
         clearCache(appIds) {
             for (const id of appIds) cache.clear(id)
-            for (const id of [..._inFlight.keys()]) _cancel(id)
-            _resolvedUrls.clear()
-            _verifyPending.clear()
+            _cancelAll()
         },
         refetchAll() {
-            for (const id of [..._inFlight.keys()]) _cancel(id)
-            _resolvedUrls.clear()
-            _verifyPending.clear()
+            _cancelAll()
         },
         notFound: _notFound,
     }
