@@ -93,3 +93,75 @@ test('createXhr forwards the guest flag from the response body', () => {
         else globalThis.DOMParser = prevParser
     }
 })
+
+function withTransports(t, run) {
+    const prevXhr = globalThis.GM_xmlhttpRequest
+    const calls = []
+    globalThis.GM_xmlhttpRequest = opts => {
+        const call = { url: opts.url, opts, aborted: false }
+        calls.push(call)
+        return {
+            abort() {
+                call.aborted = true
+                opts.onabort?.()
+            },
+        }
+    }
+    try {
+        run(calls)
+    } finally {
+        if (prevXhr === undefined) delete globalThis.GM_xmlhttpRequest
+        else globalThis.GM_xmlhttpRequest = prevXhr
+    }
+}
+
+test('aborting a queued request keeps it from ever starting', () => {
+    withTransports(null, calls => {
+        const xhr = createXhr({ XHR_CONCURRENCY: 1, XHR_TIMEOUT_MS: 1000, BLOCK_SIGNALS: [] })
+        const done = []
+        xhr.request('a', () => done.push('a'))
+        const queued = xhr.request('b', () => done.push('b'))
+        xhr.request('c', () => done.push('c'))
+        assert.deepEqual(
+            calls.map(c => c.url),
+            ['a'],
+        )
+
+        queued.abort()
+        calls[0].opts.onerror()
+
+        assert.deepEqual(
+            calls.map(c => c.url),
+            ['a', 'c'],
+            'the aborted request must not take the freed slot',
+        )
+        assert.deepEqual(done, ['a'])
+        calls[1].opts.onerror()
+        assert.deepEqual(done, ['a', 'c'])
+    })
+})
+
+test('aborting an active request stops it through the transport and frees its slot', () => {
+    withTransports(null, calls => {
+        const xhr = createXhr({ XHR_CONCURRENCY: 1, XHR_TIMEOUT_MS: 1000, BLOCK_SIGNALS: [] })
+        const done = []
+        const first = xhr.request('a', () => done.push('a'))
+        xhr.request('b', () => done.push('b'))
+
+        first.abort()
+        assert.equal(calls[0].aborted, true, 'the transport handle must be aborted')
+        assert.deepEqual(
+            calls.map(c => c.url),
+            ['a', 'b'],
+            'the next request starts as soon as the slot is free',
+        )
+        assert.deepEqual(done, [], 'an aborted request must not call back')
+
+        calls[0].opts.onabort()
+        calls[1].opts.onerror()
+        xhr.request('c', () => done.push('c'))
+        assert.equal(calls.length, 3, 'the pool must not leak a slot to the late abort')
+
+        assert.deepEqual(done, ['b'])
+    })
+})

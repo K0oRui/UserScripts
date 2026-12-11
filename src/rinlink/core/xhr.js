@@ -19,25 +19,28 @@ export function createXhr(cfg) {
     let _active = 0
     const _queue = []
 
-    const request = (url, callback) => {
-        if (_active >= cfg.XHR_CONCURRENCY) {
-            _queue.push({ url, callback })
+    const start = job => {
+        if (job.aborted) {
+            drain()
             return
         }
         _active++
+        job.started = true
+
         const done = (blocked, topics, raw, transport = false, guest = false) => {
+            if (job.settled) return
+            job.settled = true
             _active--
-            if (_queue.length) {
-                const n = _queue.shift()
-                request(n.url, n.callback)
-            }
-            callback(blocked, topics, raw, transport, guest)
+            drain()
+            job.callback(blocked, topics, raw, transport, guest)
         }
 
+        const failed = () => done(false, [], '', true)
+
         try {
-            GM_xmlhttpRequest({
+            job.handle = GM_xmlhttpRequest({
                 method: 'GET',
-                url,
+                url: job.url,
                 withCredentials: true,
                 timeout: cfg.XHR_TIMEOUT_MS,
                 headers: {
@@ -49,10 +52,10 @@ export function createXhr(cfg) {
                 },
                 ontimeout() {
                     log.warn('XHR timeout')
-                    done(false, [], '', true)
+                    failed()
                 },
                 onabort() {
-                    done(false, [], '', true)
+                    failed()
                 },
                 onload(r) {
                     const raw = r.responseText ?? ''
@@ -70,12 +73,43 @@ export function createXhr(cfg) {
                 },
                 onerror() {
                     log.warn('Network error')
-                    done(false, [], '', true)
+                    failed()
                 },
             })
         } catch (e) {
             log.error('GM_xmlhttpRequest error:', e)
-            done(false, [], '', true)
+            failed()
+        }
+    }
+
+    const drain = () => {
+        while (_active < cfg.XHR_CONCURRENCY && _queue.length) {
+            const job = _queue.shift()
+            if (job.aborted) continue
+            start(job)
+            return
+        }
+    }
+
+    /* Returns a handle whose abort() drops the request from the queue or stops
+       it through GM's own abort. The callback does not run for an aborted
+       request: the caller cancelled it and settles its own waiters. */
+    const request = (url, callback) => {
+        const job = { url, callback, started: false, settled: false, aborted: false, handle: null }
+        if (_active >= cfg.XHR_CONCURRENCY) _queue.push(job)
+        else start(job)
+        return {
+            abort() {
+                if (job.settled || job.aborted) return
+                job.aborted = true
+                if (!job.started) return
+                job.settled = true
+                _active--
+                try {
+                    job.handle?.abort?.()
+                } catch (_) {}
+                drain()
+            },
         }
     }
 
