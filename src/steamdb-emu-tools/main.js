@@ -5,6 +5,7 @@ import { askTarget, askDlcTarget, askAli213Layout, askOutput, askAchievementOutp
 import { fileName, downloadText, downloadBytes } from './output.js'
 import { buildAchievementZip, appIdFromLocation } from './zip.js'
 import { ensureStyles } from './styles.js'
+import { watchMount } from '../_shared/watch-mount.js'
 
 const DLC_BUTTON_ID = 'steamdb-emu-tools-dlc-btn'
 const LANG_BUTTON_ID = 'steamdb-emu-tools-lang-btn'
@@ -49,6 +50,11 @@ const makeButton = (id, label) => {
     return btn
 }
 
+const placeButton = (host, btn) => {
+    document.querySelectorAll(`#${btn.id}`).forEach(stale => stale.remove())
+    host.appendChild(btn)
+}
+
 const flash = (btn, text, revert, ms = 2000) => {
     const label = btn.querySelector('.steamdb-emu-tools-btn-label')
     if (label) label.textContent = text
@@ -60,11 +66,13 @@ const flash = (btn, text, revert, ms = 2000) => {
     }, ms)
 }
 
+let dlcHost = null
+
 const mountDlcButton = () => {
-    if (document.getElementById(DLC_BUTTON_ID)) return
     const heading = document.querySelector('#dlc h2')
     const table = document.querySelector('#dlc table')
-    if (!heading || !table) return
+    if (!heading || !table) return false
+    if (heading === dlcHost && heading.querySelector(`#${DLC_BUTTON_ID}`)) return true
 
     const btn = makeButton(DLC_BUTTON_ID, 'Copy DLC list')
 
@@ -95,16 +103,20 @@ const mountDlcButton = () => {
     })
 
     heading.classList.add('steamdb-emu-tools-heading')
-    heading.appendChild(btn)
+    placeButton(heading, btn)
+    dlcHost = heading
+    return true
 }
 
+let langHost = null
+
 const mountLangButton = () => {
-    if (document.getElementById(LANG_BUTTON_ID)) return
     const heading = Array.from(document.querySelectorAll('h2')).find(h => /supported languages/i.test(h.textContent || ''))
-    if (!heading) return
+    if (!heading) return false
     let table = heading.nextElementSibling
     while (table && table.tagName !== 'TABLE') table = table.nextElementSibling
-    if (!table) return
+    if (!table) return false
+    if (heading === langHost && heading.querySelector(`#${LANG_BUTTON_ID}`)) return true
 
     const btn = makeButton(LANG_BUTTON_ID, 'Copy languages')
 
@@ -130,15 +142,22 @@ const mountLangButton = () => {
     })
 
     heading.classList.add('steamdb-emu-tools-heading')
-    heading.appendChild(btn)
+    placeButton(heading, btn)
+    langHost = heading
+    return true
 }
 
+let achHost = null
+
 const mountAchievementsButton = () => {
-    if (document.getElementById(ACH_BUTTON_ID)) return
     const container = document.querySelector('#js-achievements')
-    if (!container) return
+    if (!container) return false
     const heading = container.querySelector('h2') || container.previousElementSibling?.querySelector?.('h2') || container.parentElement?.querySelector?.('h2')
-    if (!heading) return
+    if (!heading) return false
+    const header = heading.closest('.achievements-header')
+    const group = header?.querySelector(':scope > div')
+    const host = group || heading
+    if (host === achHost && host.querySelector(`#${ACH_BUTTON_ID}`)) return true
 
     const btn = makeButton(ACH_BUTTON_ID, 'Copy achievements')
 
@@ -174,49 +193,31 @@ const mountAchievementsButton = () => {
         flash(btn, ok ? `Copied ${entries.length} achievements (${target})` : 'Copy failed', 'Copy achievements')
     })
 
-    const header = heading.closest('.achievements-header')
-    const group = header?.querySelector(':scope > div')
     if (group) {
-        group.appendChild(btn)
+        placeButton(group, btn)
     } else {
         heading.classList.add('steamdb-emu-tools-heading')
-        heading.appendChild(btn)
+        placeButton(heading, btn)
     }
+    achHost = host
+    return true
 }
 
-let achObserver = null
-
-const watchAchievements = () => {
-    const container = document.querySelector('#js-achievements')
-    if (!container || achObserver) return
-    achObserver = new MutationObserver(() => mountAchievementsButton())
-    achObserver.observe(container, { childList: true, subtree: true })
-}
+const SECTION_TIMEOUT_MS = 15_000
 
 const mountAll = () => {
     ensureStyles()
-    mountDlcButton()
-    mountLangButton()
-    mountAchievementsButton()
-    watchAchievements()
+    const dlc = mountDlcButton()
+    const lang = mountLangButton()
+    const ach = mountAchievementsButton()
+    return dlc || lang || ach
 }
 
-const hasTarget = () =>
-    Boolean(
-        document.querySelector('#dlc') ||
-        document.querySelector('#js-achievements') ||
-        Array.from(document.querySelectorAll('h2')).some(h => /supported languages/i.test(h.textContent || '')),
-    )
-
-if (hasTarget()) {
-    mountAll()
-} else {
-    const observer = new MutationObserver(() => {
-        if (hasTarget()) {
-            mountAll()
-            observer.disconnect()
-        }
-    })
-    observer.observe(document.documentElement, { childList: true, subtree: true })
-    setTimeout(() => observer.disconnect(), 10_000)
-}
+watchMount({
+    mount: mountAll,
+    timeoutMs: SECTION_TIMEOUT_MS,
+    onMissing: () =>
+        console.warn(
+            `[SteamDB Emu Tools] no DLC, language or achievement section appeared within ${SECTION_TIMEOUT_MS / 1000}s at ${location.pathname}; no copy buttons were added.`,
+        ),
+})
