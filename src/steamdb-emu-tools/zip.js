@@ -48,12 +48,14 @@ const mapLimit = async (items, limit, fn) => {
 
 const iconName = value => (value || '').split('/').pop()
 
-const withoutMissingGrays = (json, missing) => {
-    if (missing.size === 0) return json
+const withoutMissingIcons = (json, icons, grays) => {
+    if (icons.size === 0 && grays.size === 0) return json
     try {
         const entries = JSON.parse(json)
         for (const entry of entries) {
-            if (entry && missing.has(iconName(entry.icongray))) entry.icongray = ''
+            if (!entry) continue
+            if (icons.has(iconName(entry.icon))) entry.icon = ''
+            if (grays.has(iconName(entry.icongray))) entry.icongray = ''
         }
         return JSON.stringify(entries, null, 2)
     } catch {
@@ -97,16 +99,21 @@ export const buildAchievementZip = async (target, json, entries, appId, fetchIco
         }
     })
 
-    const missing = new Set()
-    for (const [name, error] of failed) {
-        if (grayNames.has(name) && !mainNames.has(name)) {
-            missing.add(name)
-            continue
-        }
-        throw error
+    for (const name of [...failed.keys()]) {
+        try {
+            fetched.set(name, await getIcon(name))
+            failed.delete(name)
+        } catch (_) {}
     }
 
-    const zipJson = withoutMissingGrays(json, missing)
+    const missingIcons = new Set()
+    const missingGrays = new Set()
+    for (const name of failed.keys()) {
+        if (grayNames.has(name) && !mainNames.has(name)) missingGrays.add(name)
+        else missingIcons.add(name)
+    }
+
+    const zipJson = withoutMissingIcons(json, missingIcons, missingGrays)
     const files = {
         [`${root}/`]: new Uint8Array(0),
         [`${root}/achievements.json`]: [encoder.encode(zipJson), { level: 6 }],
@@ -117,5 +124,5 @@ export const buildAchievementZip = async (target, json, entries, appId, fetchIco
         files[`${root}/${iconDir}/${name}`] = [bytes, { level: 0 }]
     }
 
-    return zipSync(files)
+    return { bytes: zipSync(files), missing: [...failed.keys()] }
 }

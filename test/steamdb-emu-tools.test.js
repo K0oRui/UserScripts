@@ -272,8 +272,8 @@ test('buildAchievementZip writes Goldberg JSON and icons under steam_settings', 
         { icon: 'win.jpg', icongray: 'win_gray.jpg' },
         { icon: 'win.jpg', icongray: 'win_gray.jpg' },
     ]
-    const zip = await buildAchievementZip('goldberg', '{"ok":true}', entries, '730', async name => new TextEncoder().encode(name))
-    const files = unzipSync(zip)
+    const { bytes } = await buildAchievementZip('goldberg', '{"ok":true}', entries, '730', async name => new TextEncoder().encode(name))
+    const files = unzipSync(bytes)
 
     assert.deepEqual(Object.keys(files).sort(), [
         'steam_settings/',
@@ -288,8 +288,8 @@ test('buildAchievementZip writes Goldberg JSON and icons under steam_settings', 
 
 test('buildAchievementZip writes STAR JSON and icons under STAR', async () => {
     const entries = [{ icon: 'win.png', icongray: 'win_gray.png' }]
-    const zip = await buildAchievementZip('star', '[]', entries, '730', async name => new TextEncoder().encode(name))
-    const files = unzipSync(zip)
+    const { bytes } = await buildAchievementZip('star', '[]', entries, '730', async name => new TextEncoder().encode(name))
+    const files = unzipSync(bytes)
 
     assert.deepEqual(Object.keys(files).sort(), ['STAR/', 'STAR/achievements.json', 'STAR/icons/', 'STAR/icons/win.png', 'STAR/icons/win_gray.png'])
     assert.equal(new TextDecoder().decode(files['STAR/icons/win_gray.png']), 'win_gray.png')
@@ -306,11 +306,12 @@ test('buildAchievementZip omits a gray icon that cannot be fetched', async () =>
             icongray: 'win_gray.jpg',
         },
     ]
-    const zip = await buildAchievementZip('goldberg', formatAchievementsGoldberg(entries), entries, '730', async name => {
+    const { bytes, missing } = await buildAchievementZip('goldberg', formatAchievementsGoldberg(entries), entries, '730', async name => {
         if (name === 'win_gray.jpg') throw new Error('HTTP 404')
         return new TextEncoder().encode(name)
     })
-    const files = unzipSync(zip)
+    const files = unzipSync(bytes)
+    assert.deepEqual(missing, ['win_gray.jpg'])
 
     assert.deepEqual(Object.keys(files).sort(), [
         'steam_settings/',
@@ -323,22 +324,39 @@ test('buildAchievementZip omits a gray icon that cannot be fetched', async () =>
     assert.equal(written[0].icongray, '')
 })
 
-test('buildAchievementZip fails when a main icon cannot be fetched', async () => {
-    const entries = [{ icon: 'win.jpg', icongray: '' }]
-    await assert.rejects(
-        buildAchievementZip('goldberg', '[]', entries, '730', async () => {
-            throw new Error('HTTP 404')
-        }),
-        /HTTP 404/,
+test('buildAchievementZip retries a main icon once, then skips it and reports it', async () => {
+    const entries = [
+        { name: 'WIN', displayName: 'Winner', description: 'Win.', hidden: '0', icon: 'win.jpg', icongray: '' },
+        { name: 'LOSE', displayName: 'Loser', description: 'Lose.', hidden: '0', icon: 'lose.jpg', icongray: '' },
+    ]
+    const attempts = []
+    const { bytes, missing } = await buildAchievementZip('goldberg', formatAchievementsGoldberg(entries), entries, '730', async name => {
+        attempts.push(name)
+        if (name === 'win.jpg') throw new Error('HTTP 404')
+        return new TextEncoder().encode(name)
+    })
+    const files = unzipSync(bytes)
+
+    assert.equal(attempts.filter(name => name === 'win.jpg').length, 2, 'the failed icon must be fetched twice')
+    assert.deepEqual(missing, ['win.jpg'])
+    assert.equal(files['steam_settings/images/win.jpg'], undefined)
+    assert.notEqual(files['steam_settings/images/lose.jpg'], undefined)
+    const written = JSON.parse(new TextDecoder().decode(files['steam_settings/achievements.json']))
+    assert.deepEqual(
+        written.map(e => [e.name, e.icon]),
+        [
+            ['WIN', ''],
+            ['LOSE', 'images/lose.jpg'],
+        ],
     )
 })
 
 test('buildAchievementZip skips icon downloads when entries have no icons', async () => {
     const entries = [{ icon: '', icongray: '' }]
-    const zip = await buildAchievementZip('goldberg', '[]', entries, '', async () => {
+    const { bytes } = await buildAchievementZip('goldberg', '[]', entries, '', async () => {
         throw new Error('should not fetch')
     })
-    const files = unzipSync(zip)
+    const files = unzipSync(bytes)
 
     assert.deepEqual(Object.keys(files).sort(), ['steam_settings/', 'steam_settings/achievements.json', 'steam_settings/images/'])
 })

@@ -181,11 +181,13 @@ const mountAchievementsButton = () => {
         if (output === 'zip') {
             flash(btn, 'Bundling icons...', 'Copy achievements', 300_000)
             try {
-                const zip = await buildAchievementZip(target, text, entries, appIdFromLocation())
-                const ok = downloadBytes('achievements.zip', zip)
-                flash(btn, ok ? 'Saved achievements.zip' : 'Download failed', 'Copy achievements')
+                const { bytes, missing } = await buildAchievementZip(target, text, entries, appIdFromLocation())
+                if (missing.length) console.warn(`[SteamDB Emu Tools] ${missing.length} achievement icon(s) unavailable: ${missing.join(', ')}`)
+                const ok = downloadBytes('achievements.zip', bytes)
+                const note = missing.length ? ` (${missing.length} icon${missing.length === 1 ? '' : 's'} missing)` : ''
+                flash(btn, ok ? `Saved achievements.zip${note}` : 'Download failed', 'Copy achievements')
             } catch {
-                flash(btn, 'Icon download failed', 'Copy achievements')
+                flash(btn, 'ZIP failed', 'Copy achievements')
             }
             return
         }
