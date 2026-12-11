@@ -601,13 +601,11 @@ ${o.stack}`
     "xii",
   ]);
   var RE_DIGIT = /^\d+$/;
-  var RE_CLEAN_SFX = /^[\s[]*(?:\[[^\]]*\][\s[]*)*$/;
   var RE_SEQUEL_SFX = /^\s+(?:\d+|[ivxlcdm]+)\s*$/i;
   var sigWords = (norm) =>
     norm
       .split(" ")
       .filter((w) => (w.length > 1 || RE_DIGIT.test(w)) && !STOP_WORDS.has(w));
-  var isCleanSuffix = (after) => RE_CLEAN_SFX.test(after);
   var isSequelSuffix = (after) => {
     if (!RE_SEQUEL_SFX.test(after)) return false;
     const t = after.trim().toLowerCase();
@@ -645,7 +643,6 @@ ${o.stack}`
     if (normTitle === normName) return 100;
     if (normTitle.startsWith(normName)) {
       const sfx = normTitle.slice(normName.length);
-      if (isCleanSuffix(sfx)) return 80;
       if (isSequelSuffix(sfx)) return 40;
       return 70;
     }
@@ -656,7 +653,6 @@ ${o.stack}`
       const beforeSig = sigWords(before).filter((w) => w !== "info");
       const nameSigCount = sigWords(normName).length;
       if (nameSigCount >= 2 || beforeSig.length === 0) {
-        if (isCleanSuffix(sfx)) return 78;
         if (isSequelSuffix(sfx)) return 40;
         return 65;
       }

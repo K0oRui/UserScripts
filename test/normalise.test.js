@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { normalise, sigWords, isCleanSuffix, isSequelSuffix } from '../src/rinlink/core/normalise.js'
+import { normalise, sigWords, isSequelSuffix } from '../src/rinlink/core/normalise.js'
 
 test('normalise strips punctuation and lowercases', () => {
     assert.equal(normalise('The Witcher 3: Wild Hunt'), 'the witcher 3 wild hunt')
@@ -41,15 +41,6 @@ test('sigWords drops stop words and single non-digit chars', () => {
     assert.deepEqual(sigWords('grand theft auto v'), ['grand', 'theft', 'auto'])
     assert.deepEqual(sigWords('resident evil 2'), ['resident', 'evil', '2'])
     assert.deepEqual(sigWords('the witcher 3'), ['witcher', '3'])
-})
-
-test('isCleanSuffix accepts empty/space/bracketed suffixes only', () => {
-    assert.equal(isCleanSuffix(''), true)
-    assert.equal(isCleanSuffix(' '), true)
-    assert.equal(isCleanSuffix(' [FitGirl Repack]'), true)
-    assert.equal(isCleanSuffix(' [] [Update] '), true)
-    assert.equal(isCleanSuffix(' Gold Edition'), false)
-    assert.equal(isCleanSuffix(' 2'), false)
 })
 
 test('isSequelSuffix accepts numbers and roman numerals', () => {

@@ -18,12 +18,10 @@ export function normalise(str) {
 export const STOP_WORDS = new Set(['the', 'a', 'an', 'of', 'in', 'on', 'and', 'or', 'to', 'for', 'is', 'at'])
 export const SEQUEL_NUMS = new Set(['ii', 'iii', 'iv', 'vi', 'vii', 'viii', 'ix', 'xi', 'xii'])
 export const RE_DIGIT = /^\d+$/
-const RE_CLEAN_SFX = /^[\s[]*(?:\[[^\]]*\][\s[]*)*$/
 const RE_SEQUEL_SFX = /^\s+(?:\d+|[ivxlcdm]+)\s*$/i
 
 export const sigWords = norm => norm.split(' ').filter(w => (w.length > 1 || RE_DIGIT.test(w)) && !STOP_WORDS.has(w))
 
-export const isCleanSuffix = after => RE_CLEAN_SFX.test(after)
 export const isSequelSuffix = after => {
     if (!RE_SEQUEL_SFX.test(after)) return false
     const t = after.trim().toLowerCase()
