@@ -34,10 +34,12 @@ export function createBypass({ storage, cfg, openTab, xhr }) {
 
     const openBypassTab = (url, callback) => {
         storage.set('rin:bypass_lock', String(Date.now()))
+        storage.set(cfg.BYPASS_KEY, String(Date.now()))
         log.info('Opening bypass tab (lock claimed)...')
-        const tab = openTab(cfg.BASE_URL + '?rin-bypass=1', { active: false, insert: true })
+        const tab = openTab(cfg.BASE_URL, { active: false, insert: true })
 
         if (!tab) {
+            storage.delete(cfg.BYPASS_KEY)
             releaseLock()
             log.warn('GM_openInTab failed.')
             callback([], false, false)
@@ -58,6 +60,7 @@ export function createBypass({ storage, cfg, openTab, xhr }) {
         const stop = () => {
             done = true
             clearInterval(watch)
+            storage.delete(cfg.BYPASS_KEY)
             releaseLock()
         }
 

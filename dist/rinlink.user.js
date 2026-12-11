@@ -8,7 +8,8 @@
 // @match        *://store.steampowered.com/app/*
 // @match        *://steamdb.info/app/*
 // @match        *://www.pcgamingwiki.com/wiki/*
-// @match        *://cs.rin.ru/*
+// @match        *://cs.rin.ru/forum/*
+// @match        *://cs.rin.ru/securitycheck/*
 // @icon         https://i.ibb.co/p1k6cq6/image.png
 // @grant        GM_xmlhttpRequest
 // @grant        GM_openInTab
@@ -45,6 +46,7 @@
     TAG_BLACKLIST: /^(go to page.*|info|locked|\d+)$/i,
     BYPASS_POLL_MS: 500,
     BYPASS_TIMEOUT: 6e4,
+    BYPASS_KEY: "rin:bypass_open",
     CREATE_URL: "https://cs.rin.ru/forum/posting.php?mode=post&f=10",
     LOG_LEVEL: "info",
     XHR_TIMEOUT_MS: 8e3,
@@ -52,6 +54,13 @@
     SEARCH_COOLDOWN_MS: 4e3,
     CACHE_TTL: 24 * 60 * 60 * 1e3,
     CACHE_KEY: (id) => `rin:cache:${id}`,
+    /* Where each site handler mounts its button. The router logs a page that
+       matches a site but lacks the element the handler needs. */
+    MOUNT: {
+      Steam: ".apphub_OtherSiteInfo",
+      SteamDB: "nav.app-links",
+      PCGamingWiki: ".template-infobox-icons, .infobox-icons",
+    },
   };
 
   // src/rinlink/core/logger.js
@@ -386,12 +395,11 @@ ${o.stack}`
     };
     const openBypassTab = (url, callback) => {
       storage2.set("rin:bypass_lock", String(Date.now()));
+      storage2.set(cfg.BYPASS_KEY, String(Date.now()));
       log.info("Opening bypass tab (lock claimed)...");
-      const tab = openTab2(cfg.BASE_URL + "?rin-bypass=1", {
-        active: false,
-        insert: true,
-      });
+      const tab = openTab2(cfg.BASE_URL, { active: false, insert: true });
       if (!tab) {
+        storage2.delete(cfg.BYPASS_KEY);
         releaseLock();
         log.warn("GM_openInTab failed.");
         callback([], false, false);
@@ -409,6 +417,7 @@ ${o.stack}`
       const stop = () => {
         done = true;
         clearInterval(watch);
+        storage2.delete(cfg.BYPASS_KEY);
         releaseLock();
       };
       const closeTab = (ms) =>
@@ -1446,6 +1455,7 @@ ${o.stack}`
   }
 
   // src/rinlink/ui/tags.js
+  var WRAP_CLASS = "rin-tags";
   function extractTags(anchor) {
     const text =
       (anchor.parentElement?.textContent || anchor.textContent) ?? "";
@@ -1458,25 +1468,26 @@ ${o.stack}`
     });
   }
   function appendTags(tags, target) {
-    if (!tags.length || target.dataset.rinTagged) return;
-    target.dataset.rinTagged = "true";
-    for (const node of [target, target.parentElement])
-      if (node)
-        css(node, {
-          whiteSpace: "normal",
-          overflow: "visible",
-          textOverflow: "unset",
-        });
+    if (!tags.length || target.nextElementSibling?.className === WRAP_CLASS)
+      return;
+    const wrap = mk("span", { className: WRAP_CLASS });
+    css(wrap, {
+      whiteSpace: "normal",
+      overflow: "visible",
+      textOverflow: "unset",
+      marginLeft: "5px",
+      fontSize: "0.9em",
+    });
     for (const tag of tags) {
       const span = mk("span", { textContent: tag });
       css(span, {
         color: tagColor(tag),
         fontWeight: "bold",
         marginLeft: "5px",
-        fontSize: "0.9em",
       });
-      target.appendChild(span);
+      wrap.appendChild(span);
     }
+    target.after(wrap);
   }
 
   // src/rinlink/ui/notfound-banner.js
@@ -1672,22 +1683,51 @@ ${o.stack}`
   }
 
   // src/rinlink/sites/router.js
-  function createRouter({ handlers: handlers2 }) {
-    return {
-      dispatch() {
-        for (const h of handlers2) {
-          try {
-            if (h.match()) {
-              log.info(`Handler: ${h.id}`);
-              h.run();
-              return;
-            }
-          } catch (e) {
-            log.error(`Handler ${h.id}:`, e);
+  var routeKey = (loc) =>
+    `${loc?.hostname ?? ""}${loc?.pathname ?? ""}${loc?.search ?? ""}`;
+  function createRouter({
+    handlers: handlers2,
+    mounts = {},
+    win = globalThis,
+  }) {
+    let lastKey = null;
+    const dispatch = () => {
+      const key = routeKey(win.location);
+      if (key === lastKey) return;
+      lastKey = key;
+      for (const h of handlers2) {
+        try {
+          if (!h.match()) continue;
+          const mount = mounts[h.id];
+          if (mount && win.document && !win.document.querySelector(mount)) {
+            log.warn(`Handler ${h.id}: page matched but ${mount} is missing`);
+            continue;
           }
+          log.info(`Handler: ${h.id}`);
+          h.run();
+          return;
+        } catch (e) {
+          log.error(`Handler ${h.id}:`, e);
         }
-      },
+      }
     };
+    const onRoute = () => dispatch();
+    const watch = () => {
+      win.addEventListener?.("popstate", onRoute);
+      win.addEventListener?.("hashchange", onRoute);
+      for (const type of ["pushState", "replaceState"]) {
+        const original = win.history?.[type];
+        if (typeof original !== "function" || original.rinWatch) continue;
+        const wrapped = function (...args) {
+          const result = original.apply(this, args);
+          dispatch();
+          return result;
+        };
+        wrapped.rinWatch = true;
+        win.history[type] = wrapped;
+      }
+    };
+    return { dispatch, watch };
   }
 
   // src/rinlink/sites/steam.js
@@ -1785,6 +1825,21 @@ ${o.stack}`
   }
 
   // src/rinlink/sites/pcgamingwiki.js
+  var STEAM_ROW = "tr.table-availability-body-row";
+  var SOURCE_CELL = ".table-availability-body-source";
+  var APP_LINK = 'a[href*="store.steampowered.com/app/"]';
+  function steamAppId(doc) {
+    for (const row of doc.querySelectorAll(STEAM_ROW)) {
+      const cell = row.querySelector(SOURCE_CELL);
+      if (
+        (cell?.getAttribute("data-sort-value") ?? "").toLowerCase() !== "steam"
+      )
+        continue;
+      const id = extractAppId(cell.querySelector(APP_LINK)?.href ?? null);
+      if (id) return id;
+    }
+    return null;
+  }
   function createPcgamingwikiHandler({ search: search2, ui: ui2 }) {
     return {
       id: "PCGamingWiki",
@@ -1808,11 +1863,7 @@ ${o.stack}`
         btn.title = CFG.LABEL;
         btn.setAttribute("data-tooltip-text", CFG.LABEL);
         container.appendChild(btn);
-        let appId = null;
-        const steampage = document.querySelector(
-          'a[href*="store.steampowered.com"]',
-        );
-        if (steampage) appId = extractAppId(steampage.href);
+        const appId = steamAppId(document);
         const name =
           document.querySelector("#firstHeading")?.textContent?.trim() ||
           document.title.replace(/ - PCGamingWiki/, "");
@@ -1823,6 +1874,8 @@ ${o.stack}`
 
   // src/rinlink/sites/csrin-overlay.js
   var STYLE_ID = "rin-bypass-style";
+  var OVERLAY_ID = "rin-bypass-overlay";
+  var STALE_MS = 10 * 6e4;
   var CSS = `
 #rin-bypass-overlay {
     --bg: #0a0a0a;
@@ -1940,19 +1993,19 @@ ${o.stack}`
       now,
     }).blocked;
   }
-  function createCsRinOverlay({ storage: storage2 }) {
+  function createCsRinOverlay({ storage: storage2, now = Date.now }) {
     return {
       id: "CsRinOverlay",
       match: () => location.hostname.includes("cs.rin.ru"),
       run() {
-        const triggered =
-          new URLSearchParams(location.search).get("rin-bypass") === "1" ||
-          sessionStorage.getItem("rin-bypass") === "1";
-        if (!triggered) return;
-        sessionStorage.setItem("rin-bypass", "1");
-        if (document.getElementById("rin-bypass-overlay")) return;
+        const opened = parseInt(storage2.get(CFG.BYPASS_KEY, ""), 10);
+        if (Number.isNaN(opened) || now() - opened >= STALE_MS) {
+          if (!Number.isNaN(opened)) storage2.delete(CFG.BYPASS_KEY);
+          return;
+        }
+        if (document.getElementById(OVERLAY_ID)) return;
         const overlay = mk("div");
-        overlay.id = "rin-bypass-overlay";
+        overlay.id = OVERLAY_ID;
         overlay.setAttribute("role", "status");
         overlay.setAttribute("aria-live", "polite");
         overlay.setAttribute("aria-busy", "true");
@@ -1991,7 +2044,7 @@ ${o.stack}`
           clearInterval(markerPoll);
         };
         const dismiss = () => {
-          sessionStorage.removeItem("rin-bypass");
+          storage2.delete(CFG.BYPASS_KEY);
           overlay.remove();
           style.remove();
         };
@@ -2056,12 +2109,13 @@ ${o.stack}`
     createSteamDBHandler({ search, ui }),
     createPcgamingwikiHandler({ search, ui }),
   ];
-  var router = createRouter({ handlers });
+  var router = createRouter({ handlers, mounts: CFG.MOUNT });
   var csrin = createCsRinOverlay({ storage });
   var app = { search, router };
   if (csrin.match()) {
     csrin.run();
   } else {
+    router.watch();
     router.dispatch();
   }
   log.info("Initialised.");

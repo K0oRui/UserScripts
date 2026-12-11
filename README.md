@@ -15,7 +15,10 @@ Supported sites, from the `@match` lines in [`src/rinlink/meta.json`](src/rinlin
 | Steam store  | `*://store.steampowered.com/app/*` |
 | SteamDB      | `*://steamdb.info/app/*`           |
 | PCGamingWiki | `*://www.pcgamingwiki.com/wiki/*`  |
-| CS.RIN.RU    | `*://cs.rin.ru/*`                  |
+| CS.RIN.RU    | `*://cs.rin.ru/forum/*`            |
+| CS.RIN.RU    | `*://cs.rin.ru/securitycheck/*`    |
+
+The forum entries cover the index the verification tab opens and the security check page it redirects through. Nothing else on the host runs the script.
 
 [![Install RINLink](https://img.shields.io/badge/Install-RINLink-2ea44f?style=for-the-badge)](https://github.com/K0oRui/UserScripts/raw/refs/heads/master/dist/rinlink.user.js)
 
