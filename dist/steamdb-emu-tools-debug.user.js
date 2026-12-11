@@ -1113,12 +1113,14 @@
     return results;
   };
   var iconName = (value) => (value || "").split("/").pop();
-  var withoutMissingGrays = (json, missing) => {
-    if (missing.size === 0) return json;
+  var withoutMissingIcons = (json, icons, grays) => {
+    if (icons.size === 0 && grays.size === 0) return json;
     try {
       const entries = JSON.parse(json);
       for (const entry of entries) {
-        if (entry && missing.has(iconName(entry.icongray))) entry.icongray = "";
+        if (!entry) continue;
+        if (icons.has(iconName(entry.icon))) entry.icon = "";
+        if (grays.has(iconName(entry.icongray))) entry.icongray = "";
       }
       return JSON.stringify(entries, null, 2);
     } catch {
@@ -1158,15 +1160,19 @@
         failed.set(name, error);
       }
     });
-    const missing = /* @__PURE__ */ new Set();
-    for (const [name, error] of failed) {
-      if (grayNames.has(name) && !mainNames.has(name)) {
-        missing.add(name);
-        continue;
-      }
-      throw error;
+    for (const name of [...failed.keys()]) {
+      try {
+        fetched.set(name, await getIcon(name));
+        failed.delete(name);
+      } catch (_) {}
     }
-    const zipJson = withoutMissingGrays(json, missing);
+    const missingIcons = /* @__PURE__ */ new Set();
+    const missingGrays = /* @__PURE__ */ new Set();
+    for (const name of failed.keys()) {
+      if (grayNames.has(name) && !mainNames.has(name)) missingGrays.add(name);
+      else missingIcons.add(name);
+    }
+    const zipJson = withoutMissingIcons(json, missingIcons, missingGrays);
     const files = {
       [`${root}/`]: new Uint8Array(0),
       [`${root}/achievements.json`]: [encoder.encode(zipJson), { level: 6 }],
@@ -1175,7 +1181,7 @@
     for (const [name, bytes] of fetched) {
       files[`${root}/${iconDir}/${name}`] = [bytes, { level: 0 }];
     }
-    return zipSync(files);
+    return { bytes: zipSync(files), missing: [...failed.keys()] };
   };
 
   // src/steamdb-emu-tools/styles.js
@@ -1449,20 +1455,27 @@
       if (output === "zip") {
         flash(btn, "Bundling icons...", "Copy achievements", 3e5);
         try {
-          const zip = await buildAchievementZip(
+          const { bytes, missing } = await buildAchievementZip(
             target,
             text,
             entries,
             appIdFromLocation(),
           );
-          const ok2 = downloadBytes("achievements.zip", zip);
+          if (missing.length)
+            console.warn(
+              `[SteamDB Emu Tools] ${missing.length} achievement icon(s) unavailable: ${missing.join(", ")}`,
+            );
+          const ok2 = downloadBytes("achievements.zip", bytes);
+          const note = missing.length
+            ? ` (${missing.length} icon${missing.length === 1 ? "" : "s"} missing)`
+            : "";
           flash(
             btn,
-            ok2 ? "Saved achievements.zip" : "Download failed",
+            ok2 ? `Saved achievements.zip${note}` : "Download failed",
             "Copy achievements",
           );
         } catch {
-          flash(btn, "Icon download failed", "Copy achievements");
+          flash(btn, "ZIP failed", "Copy achievements");
         }
         return;
       }
