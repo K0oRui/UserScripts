@@ -1,10 +1,13 @@
-import { test, mock } from 'node:test'
+import { test, mock, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBypass } from '../src/rinlink/core/bypass.js'
 import { CFG } from '../src/rinlink/config.js'
 
+const prevLogLevel = CFG.LOG_LEVEL
 CFG.LOG_LEVEL = 'none'
-Math.random = () => 0
+after(() => {
+    CFG.LOG_LEVEL = prevLogLevel
+})
 
 const TOPICS = [{ title: 'ok' }]
 
@@ -31,7 +34,7 @@ function make({ lock = '0', cleared = '', tab = null, blocked = false } = {}) {
         },
     }
     const cfg = { BASE_URL: 'https://cs.rin.ru/forum/', BYPASS_POLL_MS: 5, BYPASS_TIMEOUT: 2000, BYPASS_KEY: 'rin:bypass_open' }
-    return { bypass: createBypass({ storage, cfg, openTab, xhr }), storage, map, opened, xhr }
+    return { bypass: createBypass({ storage, cfg, openTab, xhr, random: () => 0 }), storage, map, opened, xhr }
 }
 
 const runBypass = b => new Promise(resolve => b.run('https://cs.rin.ru/forum/search.php?keywords=x', resolve))
@@ -99,14 +102,12 @@ function fakeClock({ cleared = '' } = {}) {
         },
     }
     const cfg = { BASE_URL: 'https://cs.rin.ru/forum/', BYPASS_POLL_MS: 500, BYPASS_TIMEOUT: 60_000, SEARCH_COOLDOWN_MS: 4000, BYPASS_KEY: 'rin:bypass_open' }
-    const bypass = createBypass({ storage, cfg, openTab: () => ({ closed: false, close() {} }), xhr })
+    const bypass = createBypass({ storage, cfg, openTab: () => ({ closed: false, close() {} }), xhr, random: () => 0, now: () => Date.now() })
     return { bypass, cfg, hits }
 }
 
 test('polls the forum index, not search.php: 4 requests in the first 60 seconds, doubling from SEARCH_COOLDOWN_MS', () => {
     mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] })
-    const prevRandom = Math.random
-    Math.random = () => 0
     try {
         const { bypass, cfg, hits } = fakeClock()
         const start = Date.now()
@@ -128,6 +129,5 @@ test('polls the forum index, not search.php: 4 requests in the first 60 seconds,
         assert.deepEqual(result, [[], false, false])
     } finally {
         mock.timers.reset()
-        Math.random = prevRandom
     }
 })
