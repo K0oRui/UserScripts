@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         RINLink Debug
-// @version      1.1.0
+// @version      1.1.1
 // @description  Adds CS.RIN.RU topic links to Steam, SteamDB and PCGamingWiki. (debug build)
 // @author       K0oRui
 // @namespace    K0oRui
