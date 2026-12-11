@@ -25,7 +25,7 @@ const ui = createUi()
 const search = createSearchService({ cache, xhr, bypass, cfg: CFG, ui })
 
 const handlers = [createSteamHandler({ search, ui }), createSteamDBHandler({ search, ui }), createPcgamingwikiHandler({ search, ui })]
-const router = createRouter({ handlers })
+const router = createRouter({ handlers, mounts: CFG.MOUNT })
 const csrin = createCsRinOverlay({ storage })
 
 export const app = { search, router }
@@ -33,6 +33,7 @@ export const app = { search, router }
 if (csrin.match()) {
     csrin.run()
 } else {
+    router.watch()
     router.dispatch()
 }
 

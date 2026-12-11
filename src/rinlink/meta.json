@@ -5,7 +5,13 @@
     "author": "K0oRui",
     "namespace": "K0oRui",
     "run-at": "document-idle",
-    "match": ["*://store.steampowered.com/app/*", "*://steamdb.info/app/*", "*://www.pcgamingwiki.com/wiki/*", "*://cs.rin.ru/*"],
+    "match": [
+        "*://store.steampowered.com/app/*",
+        "*://steamdb.info/app/*",
+        "*://www.pcgamingwiki.com/wiki/*",
+        "*://cs.rin.ru/forum/*",
+        "*://cs.rin.ru/securitycheck/*"
+    ],
     "icon": "https://i.ibb.co/p1k6cq6/image.png",
     "grant": ["GM_xmlhttpRequest", "GM_openInTab", "GM_setValue", "GM_getValue", "GM_deleteValue", "GM_listValues"],
     "homepage": "https://github.com/K0oRui/UserScripts",

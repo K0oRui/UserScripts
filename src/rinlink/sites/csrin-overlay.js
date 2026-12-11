@@ -7,6 +7,11 @@ import { evaluatePage, parseTokenExpiry } from '../core/page-state.js'
    RINLink, not a raw page on another origin. */
 
 const STYLE_ID = 'rin-bypass-style'
+const OVERLAY_ID = 'rin-bypass-overlay'
+
+/* A tab that is left open long after the parent gave up must not arm the next
+   forum page the reader opens, so a flag older than this is dropped. */
+const STALE_MS = 10 * 60_000
 
 const CSS = `
 #rin-bypass-overlay {
@@ -124,18 +129,23 @@ export function isReady({ html, cookie, now = Date.now() }) {
     return !evaluatePage({ body: html, signals: CFG.BLOCK_SIGNALS, tokenExpiry: parseTokenExpiry(cookie), now }).blocked
 }
 
-export function createCsRinOverlay({ storage }) {
+/* The parent writes this key before it opens the bypass tab and deletes it when
+   the attempt ends. A link, a query parameter or another tab cannot set it, and
+   a value left behind by a tab nobody closed expires. */
+export function createCsRinOverlay({ storage, now = Date.now }) {
     return {
         id: 'CsRinOverlay',
         match: () => location.hostname.includes('cs.rin.ru'),
         run() {
-            const triggered = new URLSearchParams(location.search).get('rin-bypass') === '1' || sessionStorage.getItem('rin-bypass') === '1'
-            if (!triggered) return
-            sessionStorage.setItem('rin-bypass', '1')
-            if (document.getElementById('rin-bypass-overlay')) return
+            const opened = parseInt(storage.get(CFG.BYPASS_KEY, ''), 10)
+            if (Number.isNaN(opened) || now() - opened >= STALE_MS) {
+                if (!Number.isNaN(opened)) storage.delete(CFG.BYPASS_KEY)
+                return
+            }
+            if (document.getElementById(OVERLAY_ID)) return
 
             const overlay = mk('div')
-            overlay.id = 'rin-bypass-overlay'
+            overlay.id = OVERLAY_ID
             overlay.setAttribute('role', 'status')
             overlay.setAttribute('aria-live', 'polite')
             overlay.setAttribute('aria-busy', 'true')
@@ -168,7 +178,7 @@ export function createCsRinOverlay({ storage }) {
                 clearInterval(markerPoll)
             }
             const dismiss = () => {
-                sessionStorage.removeItem('rin-bypass')
+                storage.delete(CFG.BYPASS_KEY)
                 overlay.remove()
                 style.remove()
             }
