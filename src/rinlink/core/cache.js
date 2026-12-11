@@ -36,13 +36,23 @@ export function createCache({ storage, cfg }) {
         },
         prune() {
             const prefix = cfg.CACHE_KEY('')
+            let keys = []
             try {
-                for (const key of storage.keys()) {
-                    if (!key?.startsWith(prefix)) continue
+                keys = [...storage.keys()]
+            } catch (_) {
+                return
+            }
+            for (const key of keys) {
+                if (!key?.startsWith(prefix)) continue
+                try {
                     const entry = read(key)
                     if (entry?.v !== CACHE_VERSION || Date.now() - (entry?.ts || 0) > cfg.CACHE_TTL) storage.delete(key)
+                } catch (_) {
+                    try {
+                        storage.delete(key)
+                    } catch (_) {}
                 }
-            } catch (_) {}
+            }
         },
     }
 }

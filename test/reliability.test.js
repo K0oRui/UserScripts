@@ -22,9 +22,11 @@ function makeService({ tags = [] } = {}) {
     const requests = []
     const xhr = {
         created: 0,
+        aborted: [],
         request(url, cb) {
             xhr.created++
             requests.push({ url, cb })
+            return { url, abort: () => void xhr.aborted.push(url) }
         },
     }
     const bypass = {
@@ -139,6 +141,68 @@ test('refetchAll cancels an in-flight search without writing its result', async 
 
     assert.equal(mem.size, 0, 'a cancelled search must not write the cache')
     assert.equal(search.getDebugState().resolved, 0)
+})
+
+test('refetchAll aborts the requests the cancelled search left running', async () => {
+    const { search, requests, xhr } = makeService()
+    search.searchFor('800', 'Abortable Game', null, null)
+    assert.equal(requests.length, 2)
+    assert.deepEqual(xhr.aborted, [])
+
+    search.refetchAll()
+
+    assert.deepEqual(
+        xhr.aborted,
+        requests.map(r => r.url),
+        'both legs of the cancelled search must be aborted',
+    )
+})
+
+test('clearCache aborts a pending topic check as well as the search legs', async () => {
+    const { search, requests, xhr } = makeService()
+    search.searchFor('801', 'Crysis', null, null)
+    requests[1].cb(false, [topic('Crysis Warhead', 'viewtopic.php?t=11')], '<html id="pagecontent"></html>')
+    await flush()
+    assert.equal(requests.length, 3, 'a one-word name gets a topic check')
+
+    search.clearCache(['801'])
+
+    assert.deepEqual(
+        xhr.aborted,
+        [requests[0].url, requests[2].url],
+        'the two requests still running are aborted; the settled title leg has nothing left to stop',
+    )
+})
+
+test('a cancelled search sends no further requests, including its flood retry', async () => {
+    const { search, requests } = makeService()
+    search.searchFor('802', 'Flooded Game', null, null)
+    for (const req of requests.splice(0, 2)) req.cb(false, [], 'cannot make another search, try again in 10 seconds')
+
+    search.refetchAll()
+    await flush()
+
+    assert.equal(requests.length, 0, 'the retry belongs to a dead generation')
+})
+
+test('a callback from a cancelled search cannot pass as the new one', async () => {
+    const { search, requests, mem } = makeService()
+    const first = search.searchFor('803', 'Stale Game', null, null)
+    const [appIdReq, titleReq] = requests.splice(0, 2)
+
+    search.refetchAll()
+    assert.equal((await first).status, 'cancelled')
+
+    const second = search.searchFor('803', 'Stale Game', null, null)
+    assert.equal(requests.length, 2, 'the new search starts from the start')
+    appIdReq.cb(false, [topic('Stale Game', 'viewtopic.php?t=1')], '<html id="pagecontent"></html>')
+    titleReq.cb(false, [topic('Stale Game', 'viewtopic.php?t=2')], '<html id="pagecontent"></html>')
+    await flush()
+
+    assert.equal(mem.size, 0, 'the old generation must not write the cache')
+
+    requests[0].cb(false, [topic('Stale Game', 'viewtopic.php?t=3')], '<html id="pagecontent"></html>')
+    assert.equal((await second).url.includes('t=3'), true)
 })
 
 test('in-memory cache preserves tags on repeat visits', async () => {
