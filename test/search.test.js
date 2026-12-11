@@ -18,7 +18,10 @@ function makeService() {
     const mem = new Map()
     const cache = {
         get: id => mem.get(id) ?? null,
-        set: (id, data) => void mem.set(id, data),
+        set: (id, data) => {
+            cache.sets = (cache.sets ?? 0) + 1
+            mem.set(id, data)
+        },
         clear: id => void mem.delete(id),
     }
     const requests = []
@@ -421,4 +424,76 @@ test('forceSearch refuses to run while another search is in flight', async () =>
 
     requests[0].cb(false, [topic('Busy Game')], '<html id="pagecontent">ok</html>')
     assert.equal((await first).status, 'ready')
+})
+
+const searchResults = '<html id="pagecontent">page</html>'
+
+const take = (requests, part) => {
+    const i = requests.findIndex(r => r.url.includes(part))
+    assert.ok(i >= 0, `no pending request for ${part}`)
+    return requests.splice(i, 1)[0]
+}
+
+test('a page-sourced appId is not cached when the picked topic carries a different app', async () => {
+    const { search, requests, mem, cache } = makeService()
+    const p = search.searchFor('620', 'Portal 2', null, null, { fromPage: true })
+
+    assert.equal(requests.length, 2, 'the appId leg and the title leg start together')
+
+    take(requests, 'keywords=620').cb(false, [topic('Portal 2 Bundle [Repack]', 'viewtopic.php?t=7')], searchResults)
+    take(requests, 't=7').cb(false, [], topicPage(400))
+
+    take(requests, 'titleonly').cb(false, [topic('Portal 2', 'viewtopic.php?t=9')], searchResults)
+    take(requests, 't=9').cb(false, [], topicPage(400))
+
+    const res = await p
+    assert.equal(res.status, 'ready')
+    assert.ok(res.url.includes('t=9'), 'the ordinary title match still reaches the button')
+    assert.equal(cache.sets ?? 0, 0, 'the page id is never cached against a topic that does not carry it')
+    assert.equal(mem.size, 0)
+})
+
+test('a page-sourced appId is cached once when its topic carries it', async () => {
+    const { search, requests, mem, cache } = makeService()
+    const p = search.searchFor('620', 'Portal 2', null, null, { fromPage: true })
+
+    take(requests, 'keywords=620').cb(false, [topic('Portal 2')], searchResults)
+    take(requests, 't=42').cb(false, [], topicPage(620))
+
+    const res = await p
+    assert.equal(res.status, 'ready')
+    assert.equal(res.url.includes('t=42'), true)
+    assert.equal(mem.get('620')?.exists, true)
+    assert.equal(cache.sets, 1)
+
+    take(requests, 'titleonly').cb(false, [topic('Portal 2', 'viewtopic.php?t=9')], searchResults)
+    assert.equal(requests.length, 0, 'a finished search opens no further topic')
+    assert.equal(cache.sets, 1)
+})
+
+test('a search without the page hint keeps its two requests', async () => {
+    const { search, requests } = makeService()
+    const p = search.searchFor('620', 'Portal 2', null, null)
+
+    assert.equal(requests.length, 2)
+    take(requests, 'keywords=620').cb(false, [topic('Portal 2')], searchResults)
+
+    const res = await p
+    assert.equal(res.status, 'ready')
+    assert.equal(requests.length, 1, 'the appId leg settles without opening a topic')
+    assert.ok(requests[0].url.includes('titleonly'))
+})
+
+test('a one-word title check without the page hint still costs three requests', async () => {
+    const { search, requests, cache } = makeService()
+    const p = search.searchFor('1077660', 'Drift', null, null)
+
+    take(requests, 'keywords=1077660').cb(false, [], searchResults)
+    take(requests, 'titleonly').cb(false, [topic('Drift [Early Access]')], searchResults)
+    take(requests, 't=42').cb(false, [], topicPage(2159650))
+
+    const res = await p
+    assert.equal(res.status, 'notfound')
+    assert.equal(requests.length, 0)
+    assert.equal(cache.sets, 1, 'a miss is still cached as before')
 })
