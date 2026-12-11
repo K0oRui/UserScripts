@@ -56,7 +56,9 @@ npm run build:fast   # build only
 npm run build:debug  # debug bundles only
 ```
 
-A full build writes `dist/<name>.user.js` and `dist/<name>-debug.user.js`. The build overwrites those files and leaves the rest of `dist/` alone, so delete removed bundles by hand.
+A full build writes `dist/<name>.user.js` for every script. A script with a `main.debug.js` also gets `dist/<name>-debug.user.js`, and only RINLink has one: it raises the log level and adds the debug overlay. A script without that file gets no debug bundle, since a second copy with a different name tells a reader nothing.
+
+`npm run build:debug` writes the debug bundles alone. The build overwrites the files it writes and leaves the rest of `dist/` alone, so delete removed bundles by hand.
 
 ## Development
 

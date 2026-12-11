@@ -93,9 +93,14 @@ async function buildScript(scriptName) {
 
     const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'))
     const baseName = meta.name?.toLowerCase().replace(/\s+/g, '-') ?? scriptName
+    const hasDebug = fs.existsSync(path.join(scriptDir, 'main.debug.js'))
 
-    await writeScript(scriptDir, `${baseName}.user.js`, meta, false)
-    if (DEBUG) return
+    if (!DEBUG) await writeScript(scriptDir, `${baseName}.user.js`, meta, false)
+    if (!hasDebug) {
+        if (!DEBUG) console.log(`  skipping debug bundle for "${scriptName}" — no main.debug.js`)
+        else console.log(`  skipping "${scriptName}" — no main.debug.js`)
+        return
+    }
     await writeScript(scriptDir, `${baseName}-debug.user.js`, meta, true)
 }
 
