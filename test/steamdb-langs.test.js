@@ -17,6 +17,7 @@ test('normalizeLang maps SteamDB display names to short tokens', () => {
     assert.equal(normalizeLang('Japanese'), 'japanese')
     assert.equal(normalizeLang('Korean'), 'koreana')
     assert.equal(normalizeLang('Portuguese - Brazil'), 'brazilian')
+    assert.equal(normalizeLang('Portuguese - Portugal'), 'portuguese')
     assert.equal(normalizeLang('Simplified Chinese'), 'schinese')
     assert.equal(normalizeLang('Spanish - Latin America'), 'latam')
     assert.equal(normalizeLang('Traditional Chinese'), 'tchinese')
@@ -62,6 +63,20 @@ test('parseLangRows extracts Elden Ring languages in table order', () => {
 
 test('parseLangRows returns empty when the heading is missing', () => {
     assert.deepEqual(parseLangRows({ querySelectorAll: () => [] }), [])
+})
+
+test('normalizeLang returns null for a name the map does not know', () => {
+    assert.equal(normalizeLang('Klingon'), null)
+    assert.equal(normalizeLang(''), null)
+    assert.equal(normalizeLang(null), null)
+})
+
+test('parseLangRows drops an unmapped language and reports its name', () => {
+    const skipped = []
+    const langs = parseLangRows(langRoot(['English', 'Klingon', 'Japanese']), name => skipped.push(name))
+
+    assert.deepEqual(langs, ['english', 'japanese'])
+    assert.deepEqual(skipped, ['Klingon'])
 })
 
 test('formatLangGoldberg joins tokens one per line', () => {
