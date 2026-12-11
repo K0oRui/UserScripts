@@ -788,19 +788,19 @@ ${o.stack}`
       _inFlight.delete(appId);
       _settle(waiters, { status: "cancelled" });
     };
-    const _refetch = (appId, btn, appName) => {
+    const _refetch = (appId, btn, appName, hint) => {
       cache2.clear(appId);
       _resolvedUrls.delete(appId);
       _cancel(appId);
       _verifyPending.delete(appId);
-      searchFor(appId, btn?.dataset?.rinAppname || appName, btn, null);
+      searchFor(appId, btn?.dataset?.rinAppname || appName, btn, null, hint);
     };
-    const _finish = (appId, appName, topic) => {
+    const _finish = (appId, appName, topic, cacheable = true) => {
       log.info(`Finish: appId ${appId}`);
       const url = resolveTopicUrl(topic.getAttribute("href") || topic.href);
       const tags = ui2.extractTags(topic);
       const entry = { exists: true, url, tags, ts: Date.now() };
-      if (_cacheable(appId)) {
+      if (cacheable && _cacheable(appId)) {
         cache2.set(appId, entry);
         _resolvedUrls.set(appId, { url, tags });
       }
@@ -823,7 +823,7 @@ ${o.stack}`
       _verifyPending.delete(appId);
       _settle(waiters, reason ? { status, reason } : { status });
     };
-    const _notFound = (appId, appName, btn) => {
+    const _notFound = (appId, appName, btn, hint) => {
       log.info(`Not found: appId ${appId}`);
       if (_cacheable(appId)) {
         cache2.set(appId, { exists: false, ts: Date.now() });
@@ -832,7 +832,7 @@ ${o.stack}`
       const waiters = _inFlight.get(appId) ?? [];
       _inFlight.delete(appId);
       _verifyPending.delete(appId);
-      const onRefetch = (_appId, b) => _refetch(appId, b, appName);
+      const onRefetch = (_appId, b) => _refetch(appId, b, appName, hint);
       _settle(waiters, { status: "notfound" });
       const seen = /* @__PURE__ */ new Set();
       for (const w of waiters) {
@@ -846,7 +846,7 @@ ${o.stack}`
         ui2.showNotFoundBanner(btn, appName, appId, onRefetch);
       }
     };
-    const _loginRequired = (appId, appName, btn) => {
+    const _loginRequired = (appId, appName, btn, hint) => {
       log.info(`Login required: appId ${appId}`);
       if (_cacheable(appId)) {
         cache2.clear(appId);
@@ -856,7 +856,7 @@ ${o.stack}`
       _inFlight.delete(appId);
       _verifyPending.delete(appId);
       _settle(waiters, { status: "login" });
-      const onRetry = (b) => _refetch(appId, b, appName);
+      const onRetry = (b) => _refetch(appId, b, appName, hint);
       const seen = /* @__PURE__ */ new Set();
       for (const w of waiters) {
         if (!w.btn || seen.has(w.btn)) continue;
@@ -869,7 +869,7 @@ ${o.stack}`
         ui2.showLoginBanner(btn, onRetry);
       }
     };
-    const _applyCached = (cacheEntry, btn, appName, appId, titleEl) => {
+    const _applyCached = (cacheEntry, btn, appName, appId, titleEl, hint) => {
       if (btn) {
         btn.dataset.rinAppid = appId;
         if (appName) btn.dataset.rinAppname = appName;
@@ -886,7 +886,7 @@ ${o.stack}`
       if (btn) {
         ui2.setNotFound(btn);
         ui2.showNotFoundBanner(btn, appName, appId, () =>
-          _refetch(appId, btn, appName),
+          _refetch(appId, btn, appName, hint),
         );
       }
       return { status: "notfound" };
@@ -894,11 +894,12 @@ ${o.stack}`
     const _search = (
       appId,
       appName,
-      { viaBypass, primaryBtn, force = null, diagnostic = false },
+      { viaBypass, primaryBtn, force = null, diagnostic = false, hint = null },
     ) => {
       const label = force ? `Force ${force}` : viaBypass ? "Retry" : "Search";
       log.info(`${label}: appId ${appId}${appName ? ` "${appName}"` : ""}`);
       const [appIdSearch, titleSearch] = buildSearches(appId, appName);
+      const pageId = hint?.fromPage && appId ? appId : null;
       const generation = (_generation.get(appId) ?? 0) + 1;
       _generation.set(appId, generation);
       let done = false;
@@ -922,35 +923,13 @@ ${o.stack}`
           _settle(waiters, { status: "verify" });
           for (const w of waiters) {
             if (w.btn)
-              _showVerify(w.btn, () => retry(appId, appName, w.btn, w.titleEl));
+              _showVerify(w.btn, () =>
+                retry(appId, appName, w.btn, w.titleEl, hint),
+              );
           }
           log.warn(reason);
         });
       };
-      if (viaBypass) {
-        log.info(`  → (via bypass) ${appIdSearch.url}`);
-        bypass2.run(appIdSearch.url, (topics, ok, guest) => {
-          if (done) return;
-          if (guest) sawGuest = true;
-          const best = topics.length
-            ? pickBestTopic(topics, appName, appIdSearch.appIdSearch)
-            : null;
-          if (best) {
-            settle(() => _finish(appId, appName, best));
-            return;
-          }
-          if (ok === false) {
-            onBlocked("Bypass failed, verify needed");
-            return;
-          }
-          settle(() =>
-            sawGuest
-              ? _loginRequired(appId, appName, primaryBtn)
-              : _notFound(appId, appName, null),
-          );
-        });
-        return;
-      }
       const checkTopic = (topic, cb) => {
         const url = resolveTopicUrl(topic.getAttribute("href") || topic.href);
         log.info(`  → check ${url}`);
@@ -967,6 +946,46 @@ ${o.stack}`
           cb(ok);
         });
       };
+      if (viaBypass) {
+        log.info(`  → (via bypass) ${appIdSearch.url}`);
+        bypass2.run(appIdSearch.url, (topics, ok, guest) => {
+          if (done) return;
+          if (guest) sawGuest = true;
+          const best = topics.length
+            ? pickBestTopic(topics, appName, appIdSearch.appIdSearch)
+            : null;
+          if (best && pageId) {
+            checkTopic(best, (pageOk) => {
+              if (done) return;
+              if (pageOk) {
+                settle(() => _finish(appId, appName, best));
+                return;
+              }
+              log.info("  ✗ Topic does not carry the page app id");
+              settle(() =>
+                sawGuest
+                  ? _loginRequired(appId, appName, primaryBtn, hint)
+                  : _notFound(appId, appName, null, hint),
+              );
+            });
+            return;
+          }
+          if (best) {
+            settle(() => _finish(appId, appName, best));
+            return;
+          }
+          if (ok === false) {
+            onBlocked("Bypass failed, verify needed");
+            return;
+          }
+          settle(() =>
+            sawGuest
+              ? _loginRequired(appId, appName, primaryBtn, hint)
+              : _notFound(appId, appName, null, hint),
+          );
+        });
+        return;
+      }
       const runLeg = ({ url, appIdSearch: isAppIdSearch }) =>
         new Promise((resolve) => {
           log.info(`  → ${url}`);
@@ -994,6 +1013,27 @@ ${o.stack}`
             if (!topics.length) log.info(`  → ${_emptyNote(raw)}`);
             const best = pickBestTopic(topics, appName, isAppIdSearch);
             if (best) {
+              if (pageId) {
+                checkTopic(best, (ok) => {
+                  if (done) {
+                    resolve();
+                    return;
+                  }
+                  if (ok) {
+                    settle(() => _finish(appId, appName, best));
+                    resolve();
+                    return;
+                  }
+                  log.info("  ✗ Topic does not carry the page app id");
+                  if (isAppIdSearch) {
+                    resolve("page-mismatch");
+                    return;
+                  }
+                  settle(() => _finish(appId, appName, best, false));
+                  resolve();
+                });
+                return;
+              }
               if (!isAppIdSearch && _needsTopicCheck(appId, appName, best)) {
                 checkTopic(best, (ok) => {
                   if (done) {
@@ -1115,8 +1155,8 @@ ${o.stack}`
         }
         settle(() =>
           sawGuest
-            ? _loginRequired(appId, appName, primaryBtn)
-            : _notFound(appId, appName, primaryBtn),
+            ? _loginRequired(appId, appName, primaryBtn, hint)
+            : _notFound(appId, appName, primaryBtn, hint),
         );
       };
       if (force) {
@@ -1126,7 +1166,7 @@ ${o.stack}`
       }
       runFirstPass();
     };
-    const retry = (appId, appName, btn, titleEl) => {
+    const retry = (appId, appName, btn, titleEl, hint = null) => {
       log.info(`Retry: appId ${appId}`);
       _verifyPending.delete(appId);
       const existing = _inFlight.get(appId);
@@ -1136,18 +1176,22 @@ ${o.stack}`
         return;
       }
       _inFlight.set(appId, btn ? [{ btn, titleEl: titleEl ?? null }] : []);
-      _search(appId, appName, { viaBypass: true, primaryBtn: btn ?? null });
+      _search(appId, appName, {
+        viaBypass: true,
+        primaryBtn: btn ?? null,
+        hint,
+      });
     };
-    const _startSearch = (appId, appName, btn, titleEl, resolve) => {
+    const _startSearch = (appId, appName, btn, titleEl, resolve, hint) => {
       if (btn) {
         btn.dataset.rinAppid = appId;
         if (appName) btn.dataset.rinAppname = appName;
         ui2.setPending(btn);
       }
       _inFlight.set(appId, [{ btn, titleEl, resolve }]);
-      _search(appId, appName, { viaBypass: false, primaryBtn: btn });
+      _search(appId, appName, { viaBypass: false, primaryBtn: btn, hint });
     };
-    const searchFor = (appId, appName, btn, titleEl) =>
+    const searchFor = (appId, appName, btn, titleEl, hint = null) =>
       new Promise((resolve) => {
         if ((appId === null || appId === void 0) && !appName) {
           resolve({ status: "notfound" });
@@ -1158,7 +1202,14 @@ ${o.stack}`
           if (cached !== void 0) {
             if (cached === NOT_FOUND) {
               resolve(
-                _applyCached({ exists: false }, btn, appName, appId, titleEl),
+                _applyCached(
+                  { exists: false },
+                  btn,
+                  appName,
+                  appId,
+                  titleEl,
+                  hint,
+                ),
               );
               return;
             }
@@ -1169,18 +1220,20 @@ ${o.stack}`
                 appName,
                 appId,
                 titleEl,
+                hint,
               ),
             );
             return;
           }
           const stored = cache2.get(appId);
           if (stored) {
-            resolve(_applyCached(stored, btn, appName, appId, titleEl));
+            resolve(_applyCached(stored, btn, appName, appId, titleEl, hint));
             return;
           }
         }
         if (_verifyPending.has(appId)) {
-          if (btn) _showVerify(btn, () => retry(appId, appName, btn, titleEl));
+          if (btn)
+            _showVerify(btn, () => retry(appId, appName, btn, titleEl, hint));
           resolve({ status: "verify" });
           return;
         }
@@ -1188,7 +1241,7 @@ ${o.stack}`
           _inFlight.get(appId).push({ btn, titleEl, resolve });
           return;
         }
-        _startSearch(appId, appName, btn, titleEl, resolve);
+        _startSearch(appId, appName, btn, titleEl, resolve, hint);
       });
     const forceSearch = (appId, appName, btn, mode = "auto") =>
       new Promise((resolve) => {
@@ -1867,7 +1920,7 @@ ${o.stack}`
         const name =
           document.querySelector("#firstHeading")?.textContent?.trim() ||
           document.title.replace(/ - PCGamingWiki/, "");
-        search2.searchFor(appId, name, btn, null);
+        search2.searchFor(appId, name, btn, null, { fromPage: true });
       },
     };
   }

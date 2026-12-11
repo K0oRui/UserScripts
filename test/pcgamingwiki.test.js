@@ -46,20 +46,22 @@ test('a Steam row that links a bundle rather than an app yields no id', () => {
     assert.equal(steamAppId(page([row(cell('steam', 'https://store.steampowered.com/bundle/234/Portal_Bundle'))])), null)
 })
 
-const fakeDocument = rows => ({
-    title: 'Some Game - PCGamingWiki',
+const fakeDocument = (rows, name = 'Some Game') => ({
+    title: `${name} - PCGamingWiki`,
     querySelector(sel) {
         if (sel === '.template-infobox-icons, .infobox-icons') return { appendChild() {} }
-        if (sel === '#firstHeading') return { textContent: 'Some Game' }
+        if (sel === '#firstHeading') return { textContent: name }
         if (sel === 'a[href*="store.steampowered.com"]') return { href: SIDEBAR }
         return null
     },
     querySelectorAll: sel => (sel === ROWS ? rows : []),
 })
 
+const topicPage = appId => `<html><div class="postbody"><img src="https://cdn.akamai.steamstatic.com/steam/apps/${appId}/header.jpg"></div></html>`
+
 const flush = () => new Promise(resolve => setTimeout(resolve, 10))
 
-function runHandler(rows) {
+function runHandler(rows, { name = 'Some Game', pageAppId = 620 } = {}) {
     const mem = new Map()
     const cache = {
         get: id => mem.get(id) ?? null,
@@ -67,7 +69,9 @@ function runHandler(rows) {
         clear: id => void mem.delete(id),
     }
     const topic = { textContent: 'Portal 2 [Repack]', href: 'viewtopic.php?t=1', getAttribute: () => 'viewtopic.php?t=1' }
-    const xhr = { request: (_url, cb) => cb(false, [topic]) }
+    const xhr = {
+        request: (url, cb) => (url.includes('viewtopic.php') ? cb(false, [], topicPage(pageAppId)) : cb(false, [topic])),
+    }
     const ui = {
         createButton: () => ({ dataset: {}, setAttribute() {}, title: '' }),
         setPending() {},
@@ -79,7 +83,7 @@ function runHandler(rows) {
         extractTags: () => [],
     }
     const search = createSearchService({ cache, xhr, bypass: { run() {} }, cfg: { SEARCH_COOLDOWN_MS: 0 }, ui })
-    globalThis.document = fakeDocument(rows)
+    globalThis.document = fakeDocument(rows, name)
 
     createPcgamingwikiHandler({ search, ui }).run()
     return { mem, done: flush() }
@@ -99,4 +103,12 @@ test('a page whose Steam row declares an id caches the match under that id', asy
 
     assert.deepEqual([...mem.keys()], ['620'])
     assert.equal(mem.get('620').exists, true)
+})
+
+test('a topic that carries another app id leaves the page id uncached', async () => {
+    const rows = [row(cell('steam', 'https://store.steampowered.com/app/620/?utm_source=PCGamingWiki'))]
+    const { mem, done } = runHandler(rows, { name: 'Portal 2', pageAppId: 999 })
+    await done
+
+    assert.equal(mem.size, 0, `cached ${[...mem.keys()].join(', ')} for a topic that carries 999`)
 })

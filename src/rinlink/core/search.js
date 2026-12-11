@@ -71,20 +71,20 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
         _settle(waiters, { status: 'cancelled' })
     }
 
-    const _refetch = (appId, btn, appName) => {
+    const _refetch = (appId, btn, appName, hint) => {
         cache.clear(appId)
         _resolvedUrls.delete(appId)
         _cancel(appId)
         _verifyPending.delete(appId)
-        searchFor(appId, btn?.dataset?.rinAppname || appName, btn, null)
+        searchFor(appId, btn?.dataset?.rinAppname || appName, btn, null, hint)
     }
 
-    const _finish = (appId, appName, topic) => {
+    const _finish = (appId, appName, topic, cacheable = true) => {
         log.info(`Finish: appId ${appId}`)
         const url = resolveTopicUrl(topic.getAttribute('href') || topic.href)
         const tags = ui.extractTags(topic)
         const entry = { exists: true, url, tags, ts: Date.now() }
-        if (_cacheable(appId)) {
+        if (cacheable && _cacheable(appId)) {
             cache.set(appId, entry)
             _resolvedUrls.set(appId, { url, tags })
         }
@@ -111,7 +111,7 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
         _settle(waiters, reason ? { status, reason } : { status })
     }
 
-    const _notFound = (appId, appName, btn) => {
+    const _notFound = (appId, appName, btn, hint) => {
         log.info(`Not found: appId ${appId}`)
         if (_cacheable(appId)) {
             cache.set(appId, { exists: false, ts: Date.now() })
@@ -122,7 +122,7 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
         _inFlight.delete(appId)
         _verifyPending.delete(appId)
 
-        const onRefetch = (_appId, b) => _refetch(appId, b, appName)
+        const onRefetch = (_appId, b) => _refetch(appId, b, appName, hint)
 
         _settle(waiters, { status: 'notfound' })
 
@@ -139,7 +139,7 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
         }
     }
 
-    const _loginRequired = (appId, appName, btn) => {
+    const _loginRequired = (appId, appName, btn, hint) => {
         log.info(`Login required: appId ${appId}`)
         if (_cacheable(appId)) {
             cache.clear(appId)
@@ -152,7 +152,7 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
 
         _settle(waiters, { status: 'login' })
 
-        const onRetry = b => _refetch(appId, b, appName)
+        const onRetry = b => _refetch(appId, b, appName, hint)
         const seen = new Set()
         for (const w of waiters) {
             if (!w.btn || seen.has(w.btn)) continue
@@ -166,7 +166,7 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
         }
     }
 
-    const _applyCached = (cacheEntry, btn, appName, appId, titleEl) => {
+    const _applyCached = (cacheEntry, btn, appName, appId, titleEl, hint) => {
         if (btn) {
             btn.dataset.rinAppid = appId
             if (appName) btn.dataset.rinAppname = appName
@@ -183,15 +183,22 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
 
         if (btn) {
             ui.setNotFound(btn)
-            ui.showNotFoundBanner(btn, appName, appId, () => _refetch(appId, btn, appName))
+            ui.showNotFoundBanner(btn, appName, appId, () => _refetch(appId, btn, appName, hint))
         }
         return { status: 'notfound' }
     }
 
-    const _search = (appId, appName, { viaBypass, primaryBtn, force = null, diagnostic = false }) => {
+    const _search = (appId, appName, { viaBypass, primaryBtn, force = null, diagnostic = false, hint = null }) => {
         const label = force ? `Force ${force}` : viaBypass ? 'Retry' : 'Search'
         log.info(`${label}: appId ${appId}${appName ? ` "${appName}"` : ''}`)
         const [appIdSearch, titleSearch] = buildSearches(appId, appName)
+        /* A hint of fromPage means the id was read off the article instead of a
+           Steam page that owns it, and the PCGamingWiki availability row can point
+           at another edition or a bundle. The id is then only trusted where the
+           picked topic carries it: a match caches, a mismatch drops the id and
+           keeps the title match, which is why the title leg still answers the page
+           and its result is shown without being cached. */
+        const pageId = hint?.fromPage && appId ? appId : null
         const generation = (_generation.get(appId) ?? 0) + 1
         _generation.set(appId, generation)
         let done = false
@@ -216,29 +223,10 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
                 _inFlight.delete(appId)
                 _settle(waiters, { status: 'verify' })
                 for (const w of waiters) {
-                    if (w.btn) _showVerify(w.btn, () => retry(appId, appName, w.btn, w.titleEl))
+                    if (w.btn) _showVerify(w.btn, () => retry(appId, appName, w.btn, w.titleEl, hint))
                 }
                 log.warn(reason)
             })
-        }
-
-        if (viaBypass) {
-            log.info(`  → (via bypass) ${appIdSearch.url}`)
-            bypass.run(appIdSearch.url, (topics, ok, guest) => {
-                if (done) return
-                if (guest) sawGuest = true
-                const best = topics.length ? pickBestTopic(topics, appName, appIdSearch.appIdSearch) : null
-                if (best) {
-                    settle(() => _finish(appId, appName, best))
-                    return
-                }
-                if (ok === false) {
-                    onBlocked('Bypass failed, verify needed')
-                    return
-                }
-                settle(() => (sawGuest ? _loginRequired(appId, appName, primaryBtn) : _notFound(appId, appName, null)))
-            })
-            return
         }
 
         const checkTopic = (topic, cb) => {
@@ -254,6 +242,37 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
                 log.info(`  ${ok ? '✓' : '✗'} Topic appId ${ok ? 'matches' : 'differs'}`)
                 cb(ok)
             })
+        }
+
+        if (viaBypass) {
+            log.info(`  → (via bypass) ${appIdSearch.url}`)
+            bypass.run(appIdSearch.url, (topics, ok, guest) => {
+                if (done) return
+                if (guest) sawGuest = true
+                const best = topics.length ? pickBestTopic(topics, appName, appIdSearch.appIdSearch) : null
+                if (best && pageId) {
+                    checkTopic(best, pageOk => {
+                        if (done) return
+                        if (pageOk) {
+                            settle(() => _finish(appId, appName, best))
+                            return
+                        }
+                        log.info('  ✗ Topic does not carry the page app id')
+                        settle(() => (sawGuest ? _loginRequired(appId, appName, primaryBtn, hint) : _notFound(appId, appName, null, hint)))
+                    })
+                    return
+                }
+                if (best) {
+                    settle(() => _finish(appId, appName, best))
+                    return
+                }
+                if (ok === false) {
+                    onBlocked('Bypass failed, verify needed')
+                    return
+                }
+                settle(() => (sawGuest ? _loginRequired(appId, appName, primaryBtn, hint) : _notFound(appId, appName, null, hint)))
+            })
+            return
         }
 
         const runLeg = ({ url, appIdSearch: isAppIdSearch }) =>
@@ -283,6 +302,27 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
                     if (!topics.length) log.info(`  → ${_emptyNote(raw)}`)
                     const best = pickBestTopic(topics, appName, isAppIdSearch)
                     if (best) {
+                        if (pageId) {
+                            checkTopic(best, ok => {
+                                if (done) {
+                                    resolve()
+                                    return
+                                }
+                                if (ok) {
+                                    settle(() => _finish(appId, appName, best))
+                                    resolve()
+                                    return
+                                }
+                                log.info('  ✗ Topic does not carry the page app id')
+                                if (isAppIdSearch) {
+                                    resolve('page-mismatch')
+                                    return
+                                }
+                                settle(() => _finish(appId, appName, best, false))
+                                resolve()
+                            })
+                            return
+                        }
                         if (!isAppIdSearch && _needsTopicCheck(appId, appName, best)) {
                             checkTopic(best, ok => {
                                 if (done) {
@@ -381,7 +421,7 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
                 settle(() => _diagnosticStop(appId, sawGuest ? 'login' : 'notfound', sawGuest ? 'guest' : 'empty'))
                 return
             }
-            settle(() => (sawGuest ? _loginRequired(appId, appName, primaryBtn) : _notFound(appId, appName, primaryBtn)))
+            settle(() => (sawGuest ? _loginRequired(appId, appName, primaryBtn, hint) : _notFound(appId, appName, primaryBtn, hint)))
         }
 
         if (force) {
@@ -393,7 +433,7 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
         runFirstPass()
     }
 
-    const retry = (appId, appName, btn, titleEl) => {
+    const retry = (appId, appName, btn, titleEl, hint = null) => {
         log.info(`Retry: appId ${appId}`)
         _verifyPending.delete(appId)
         const existing = _inFlight.get(appId)
@@ -402,20 +442,20 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
             return
         }
         _inFlight.set(appId, btn ? [{ btn, titleEl: titleEl ?? null }] : [])
-        _search(appId, appName, { viaBypass: true, primaryBtn: btn ?? null })
+        _search(appId, appName, { viaBypass: true, primaryBtn: btn ?? null, hint })
     }
 
-    const _startSearch = (appId, appName, btn, titleEl, resolve) => {
+    const _startSearch = (appId, appName, btn, titleEl, resolve, hint) => {
         if (btn) {
             btn.dataset.rinAppid = appId
             if (appName) btn.dataset.rinAppname = appName
             ui.setPending(btn)
         }
         _inFlight.set(appId, [{ btn, titleEl, resolve }])
-        _search(appId, appName, { viaBypass: false, primaryBtn: btn })
+        _search(appId, appName, { viaBypass: false, primaryBtn: btn, hint })
     }
 
-    const searchFor = (appId, appName, btn, titleEl) =>
+    const searchFor = (appId, appName, btn, titleEl, hint = null) =>
         new Promise(resolve => {
             if ((appId === null || appId === undefined) && !appName) {
                 resolve({ status: 'notfound' })
@@ -425,20 +465,20 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
                 const cached = _resolvedUrls.get(appId)
                 if (cached !== undefined) {
                     if (cached === NOT_FOUND) {
-                        resolve(_applyCached({ exists: false }, btn, appName, appId, titleEl))
+                        resolve(_applyCached({ exists: false }, btn, appName, appId, titleEl, hint))
                         return
                     }
-                    resolve(_applyCached({ exists: true, url: cached.url, tags: cached.tags ?? [] }, btn, appName, appId, titleEl))
+                    resolve(_applyCached({ exists: true, url: cached.url, tags: cached.tags ?? [] }, btn, appName, appId, titleEl, hint))
                     return
                 }
                 const stored = cache.get(appId)
                 if (stored) {
-                    resolve(_applyCached(stored, btn, appName, appId, titleEl))
+                    resolve(_applyCached(stored, btn, appName, appId, titleEl, hint))
                     return
                 }
             }
             if (_verifyPending.has(appId)) {
-                if (btn) _showVerify(btn, () => retry(appId, appName, btn, titleEl))
+                if (btn) _showVerify(btn, () => retry(appId, appName, btn, titleEl, hint))
                 resolve({ status: 'verify' })
                 return
             }
@@ -446,7 +486,7 @@ export function createSearchService({ cache, xhr, bypass, cfg, ui }) {
                 _inFlight.get(appId).push({ btn, titleEl, resolve })
                 return
             }
-            _startSearch(appId, appName, btn, titleEl, resolve)
+            _startSearch(appId, appName, btn, titleEl, resolve, hint)
         })
 
     const forceSearch = (appId, appName, btn, mode = 'auto') =>
