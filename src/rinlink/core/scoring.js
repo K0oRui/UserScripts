@@ -1,4 +1,4 @@
-import { normalise, sigWords, isCleanSuffix, isSequelSuffix, getTopicText, STOP_WORDS, RE_DIGIT, SEQUEL_NUMS } from './normalise.js'
+import { normalise, sigWords, isSequelSuffix, getTopicText, STOP_WORDS, RE_DIGIT, SEQUEL_NUMS } from './normalise.js'
 import { log } from './logger.js'
 
 export function scoreTopic(topicTitle, appName, _normName) {
@@ -11,7 +11,6 @@ export function scoreTopic(topicTitle, appName, _normName) {
 
     if (normTitle.startsWith(normName)) {
         const sfx = normTitle.slice(normName.length)
-        if (isCleanSuffix(sfx)) return 80
         if (isSequelSuffix(sfx)) return 40
         return 70
     }
@@ -24,7 +23,6 @@ export function scoreTopic(topicTitle, appName, _normName) {
 
         const nameSigCount = sigWords(normName).length
         if (nameSigCount >= 2 || beforeSig.length === 0) {
-            if (isCleanSuffix(sfx)) return 78
             if (isSequelSuffix(sfx)) return 40
             return 65
         }
