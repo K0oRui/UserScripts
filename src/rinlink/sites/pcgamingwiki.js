@@ -42,7 +42,7 @@ export function createPcgamingwikiHandler({ search, ui }) {
 
             const appId = steamAppId(document)
             const name = document.querySelector('#firstHeading')?.textContent?.trim() || document.title.replace(/ - PCGamingWiki/, '')
-            search.searchFor(appId, name, btn, null)
+            search.searchFor(appId, name, btn, null, { fromPage: true })
         },
     }
 }
