@@ -1236,6 +1236,30 @@
     document.head.appendChild(style);
   };
 
+  // src/_shared/watch-mount.js
+  function watchMount({
+    mount,
+    onMissing,
+    keepWatching = true,
+    timeoutMs = 15e3,
+    doc = document,
+    Observer = MutationObserver,
+    setTimer = setTimeout,
+  }) {
+    let mounted = false;
+    const run = () => {
+      if (mount()) mounted = true;
+    };
+    run();
+    const observer = new Observer(run);
+    observer.observe(doc.documentElement, { childList: true, subtree: true });
+    setTimer(() => {
+      if (!mounted) onMissing();
+      if (!keepWatching) observer.disconnect();
+    }, timeoutMs);
+    return observer;
+  }
+
   // src/steamdb-emu-tools/main.js
   var DLC_BUTTON_ID = "steamdb-emu-tools-dlc-btn";
   var LANG_BUTTON_ID = "steamdb-emu-tools-lang-btn";
@@ -1276,6 +1300,10 @@
     btn.querySelector(".steamdb-emu-tools-btn-label").textContent = label;
     return btn;
   };
+  var placeButton = (host, btn) => {
+    document.querySelectorAll(`#${btn.id}`).forEach((stale) => stale.remove());
+    host.appendChild(btn);
+  };
   var flash = (btn, text, revert, ms = 2e3) => {
     const label = btn.querySelector(".steamdb-emu-tools-btn-label");
     if (label) label.textContent = text;
@@ -1286,11 +1314,13 @@
       else btn.textContent = revert;
     }, ms);
   };
+  var dlcHost = null;
   var mountDlcButton = () => {
-    if (document.getElementById(DLC_BUTTON_ID)) return;
     const heading = document.querySelector("#dlc h2");
     const table = document.querySelector("#dlc table");
-    if (!heading || !table) return;
+    if (!heading || !table) return false;
+    if (heading === dlcHost && heading.querySelector(`#${DLC_BUTTON_ID}`))
+      return true;
     const btn = makeButton(DLC_BUTTON_ID, "Copy DLC list");
     btn.addEventListener("click", async () => {
       const entries = parseDlcRows(document);
@@ -1325,17 +1355,21 @@
       );
     });
     heading.classList.add("steamdb-emu-tools-heading");
-    heading.appendChild(btn);
+    placeButton(heading, btn);
+    dlcHost = heading;
+    return true;
   };
+  var langHost = null;
   var mountLangButton = () => {
-    if (document.getElementById(LANG_BUTTON_ID)) return;
     const heading = Array.from(document.querySelectorAll("h2")).find((h) =>
       /supported languages/i.test(h.textContent || ""),
     );
-    if (!heading) return;
+    if (!heading) return false;
     let table = heading.nextElementSibling;
     while (table && table.tagName !== "TABLE") table = table.nextElementSibling;
-    if (!table) return;
+    if (!table) return false;
+    if (heading === langHost && heading.querySelector(`#${LANG_BUTTON_ID}`))
+      return true;
     const btn = makeButton(LANG_BUTTON_ID, "Copy languages");
     btn.addEventListener("click", async () => {
       const langs = parseLangRows(document);
@@ -1363,17 +1397,24 @@
       );
     });
     heading.classList.add("steamdb-emu-tools-heading");
-    heading.appendChild(btn);
+    placeButton(heading, btn);
+    langHost = heading;
+    return true;
   };
+  var achHost = null;
   var mountAchievementsButton = () => {
-    if (document.getElementById(ACH_BUTTON_ID)) return;
     const container = document.querySelector("#js-achievements");
-    if (!container) return;
+    if (!container) return false;
     const heading =
       container.querySelector("h2") ||
       container.previousElementSibling?.querySelector?.("h2") ||
       container.parentElement?.querySelector?.("h2");
-    if (!heading) return;
+    if (!heading) return false;
+    const header = heading.closest(".achievements-header");
+    const group = header?.querySelector(":scope > div");
+    const host = group || heading;
+    if (host === achHost && host.querySelector(`#${ACH_BUTTON_ID}`))
+      return true;
     const btn = makeButton(ACH_BUTTON_ID, "Copy achievements");
     btn.addEventListener("click", async () => {
       const entries = parseAchievementRows(document);
@@ -1428,50 +1469,29 @@
         "Copy achievements",
       );
     });
-    const header = heading.closest(".achievements-header");
-    const group = header?.querySelector(":scope > div");
     if (group) {
-      group.appendChild(btn);
+      placeButton(group, btn);
     } else {
       heading.classList.add("steamdb-emu-tools-heading");
-      heading.appendChild(btn);
+      placeButton(heading, btn);
     }
+    achHost = host;
+    return true;
   };
-  var achObserver = null;
-  var watchAchievements = () => {
-    const container = document.querySelector("#js-achievements");
-    if (!container || achObserver) return;
-    achObserver = new MutationObserver(() => mountAchievementsButton());
-    achObserver.observe(container, { childList: true, subtree: true });
-  };
+  var SECTION_TIMEOUT_MS = 15e3;
   var mountAll = () => {
     ensureStyles();
-    mountDlcButton();
-    mountLangButton();
-    mountAchievementsButton();
-    watchAchievements();
+    const dlc = mountDlcButton();
+    const lang = mountLangButton();
+    const ach = mountAchievementsButton();
+    return dlc || lang || ach;
   };
-  var hasTarget = () =>
-    Boolean(
-      document.querySelector("#dlc") ||
-      document.querySelector("#js-achievements") ||
-      Array.from(document.querySelectorAll("h2")).some((h) =>
-        /supported languages/i.test(h.textContent || ""),
+  watchMount({
+    mount: mountAll,
+    timeoutMs: SECTION_TIMEOUT_MS,
+    onMissing: () =>
+      console.warn(
+        `[SteamDB Emu Tools] no DLC, language or achievement section appeared within ${SECTION_TIMEOUT_MS / 1e3}s at ${location.pathname}; no copy buttons were added.`,
       ),
-    );
-  if (hasTarget()) {
-    mountAll();
-  } else {
-    const observer = new MutationObserver(() => {
-      if (hasTarget()) {
-        mountAll();
-        observer.disconnect();
-      }
-    });
-    observer.observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-    });
-    setTimeout(() => observer.disconnect(), 1e4);
-  }
+  });
 })();

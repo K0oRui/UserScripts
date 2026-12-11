@@ -1728,19 +1728,58 @@ ${o.stack}`
     };
   }
 
+  // src/_shared/watch-mount.js
+  function watchMount({
+    mount: mount2,
+    onMissing,
+    keepWatching = true,
+    timeoutMs = 15e3,
+    doc = document,
+    Observer = MutationObserver,
+    setTimer = setTimeout,
+  }) {
+    let mounted = false;
+    const run = () => {
+      if (mount2()) mounted = true;
+    };
+    run();
+    const observer = new Observer(run);
+    observer.observe(doc.documentElement, { childList: true, subtree: true });
+    setTimer(() => {
+      if (!mounted) onMissing();
+      if (!keepWatching) observer.disconnect();
+    }, timeoutMs);
+    return observer;
+  }
+
   // src/rinlink/sites/steamdb.js
   function createSteamDBHandler({ search: search2, ui: ui2 }) {
     return {
       id: "SteamDB",
       match: () => location.hostname.includes("steamdb.info"),
       run() {
-        const container = document.querySelector("nav.app-links");
-        if (!container) return;
         const btn = ui2.createButton({ label: "CS.RIN.RU", className: "btn" });
-        container.prepend(btn);
-        const appId = extractAppId(location.pathname);
-        const name = document.querySelector("h1")?.textContent?.trim();
-        search2.searchFor(appId, name, btn, null);
+        let started = false;
+        watchMount({
+          keepWatching: false,
+          timeoutMs: 1e4,
+          onMissing: () =>
+            log.warn(
+              "SteamDB: nav.app-links never appeared; the CS.RIN.RU button was not added",
+            ),
+          mount: () => {
+            const container = document.querySelector("nav.app-links");
+            if (!container) return false;
+            if (!container.contains(btn)) container.prepend(btn);
+            if (!started) {
+              started = true;
+              const appId = extractAppId(location.pathname);
+              const name = document.querySelector("h1")?.textContent?.trim();
+              search2.searchFor(appId, name, btn, null);
+            }
+            return true;
+          },
+        });
       },
     };
   }
