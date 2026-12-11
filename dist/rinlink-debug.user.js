@@ -217,17 +217,27 @@ ${o.stack}`
       },
       prune() {
         const prefix = cfg.CACHE_KEY("");
+        let keys = [];
         try {
-          for (const key of storage2.keys()) {
-            if (!key?.startsWith(prefix)) continue;
+          keys = [...storage2.keys()];
+        } catch (_) {
+          return;
+        }
+        for (const key of keys) {
+          if (!key?.startsWith(prefix)) continue;
+          try {
             const entry = read(key);
             if (
               entry?.v !== CACHE_VERSION ||
               Date.now() - (entry?.ts || 0) > cfg.CACHE_TTL
             )
               storage2.delete(key);
+          } catch (_) {
+            try {
+              storage2.delete(key);
+            } catch (_2) {}
           }
-        } catch (_) {}
+        }
       },
     };
   }
