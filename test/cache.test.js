@@ -90,3 +90,30 @@ test('prune deletes expired cache keys and leaves fresh ones', () => {
     assert.equal(backend.map.has('rin:cache:570'), true)
     assert.equal(backend.map.get('unrelated'), 'keep me')
 })
+
+test('prune deletes an unparseable entry and keeps pruning the rest', () => {
+    const backend = memBackend()
+    backend.keys = () => [...backend.map.keys()]
+    const cache = createCache({ storage: backend, cfg: { CACHE_KEY, CACHE_TTL: 1000 } })
+
+    backend.map.set('rin:cache:1', 'not-json{{')
+    backend.map.set('rin:cache:2', JSON.stringify({ exists: true, ts: Date.now() - 5000 }))
+    cache.set('3', { exists: true })
+
+    cache.prune()
+
+    assert.equal(backend.map.has('rin:cache:1'), false, 'the broken entry is deleted')
+    assert.equal(backend.map.has('rin:cache:2'), false, 'later keys are still pruned')
+    assert.equal(backend.map.has('rin:cache:3'), true, 'a fresh key survives')
+})
+
+test('prune stops quietly when the storage cannot list its keys', () => {
+    const backend = memBackend()
+    backend.keys = () => {
+        throw new Error('GM_listValues failed')
+    }
+    const cache = createCache({ storage: backend, cfg: { CACHE_KEY, CACHE_TTL: 1000 } })
+
+    cache.prune()
+    assert.equal(backend.map.size, 0)
+})

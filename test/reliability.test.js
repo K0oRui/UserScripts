@@ -185,6 +185,26 @@ test('a cancelled search sends no further requests, including its flood retry', 
     assert.equal(requests.length, 0, 'the retry belongs to a dead generation')
 })
 
+test('a callback from a cancelled search cannot pass as the new one', async () => {
+    const { search, requests, mem } = makeService()
+    const first = search.searchFor('803', 'Stale Game', null, null)
+    const [appIdReq, titleReq] = requests.splice(0, 2)
+
+    search.refetchAll()
+    assert.equal((await first).status, 'cancelled')
+
+    const second = search.searchFor('803', 'Stale Game', null, null)
+    assert.equal(requests.length, 2, 'the new search starts from the start')
+    appIdReq.cb(false, [topic('Stale Game', 'viewtopic.php?t=1')], '<html id="pagecontent"></html>')
+    titleReq.cb(false, [topic('Stale Game', 'viewtopic.php?t=2')], '<html id="pagecontent"></html>')
+    await flush()
+
+    assert.equal(mem.size, 0, 'the old generation must not write the cache')
+
+    requests[0].cb(false, [topic('Stale Game', 'viewtopic.php?t=3')], '<html id="pagecontent"></html>')
+    assert.equal((await second).url.includes('t=3'), true)
+})
+
 test('in-memory cache preserves tags on repeat visits', async () => {
     const { search, requests, xhr } = makeService({ tags: ['ENG'] })
     const p = search.searchFor('500', 'Tagged Game', null, null)
