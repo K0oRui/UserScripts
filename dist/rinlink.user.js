@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         RINLink
-// @version      1.1.1
+// @version      1.1.2
 // @description  Adds CS.RIN.RU topic links to Steam, SteamDB and PCGamingWiki.
 // @author       K0oRui
 // @namespace    K0oRui
@@ -20,8 +20,8 @@
 // @homepage     https://github.com/K0oRui/UserScripts
 // @homepageURL  https://github.com/K0oRui/UserScripts
 // @supportURL   https://github.com/K0oRui/UserScripts/issues
-// @updateURL    https://github.com/K0oRui/UserScripts/raw/refs/heads/master/dist/rinlink.user.js
-// @downloadURL  https://github.com/K0oRui/UserScripts/raw/refs/heads/master/dist/rinlink.user.js
+// @updateURL    https://github.com/K0oRui/UserScripts/raw/refs/heads/main/dist/rinlink.user.js
+// @downloadURL  https://github.com/K0oRui/UserScripts/raw/refs/heads/main/dist/rinlink.user.js
 // @connect      cs.rin.ru
 // ==/UserScript==
 

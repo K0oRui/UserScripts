@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         SteamDB Emu Tools
-// @version      1.3.1
+// @version      1.3.2
 // @description  Adds copy controls to SteamDB DLC, language and achievement sections, with Goldberg, STAR and ALI213 DLC formats, file downloads and achievement icon bundles.
 // @author       K0oRui
 // @namespace    K0oRui
@@ -12,8 +12,8 @@
 // @homepage     https://github.com/K0oRui/UserScripts
 // @homepageURL  https://github.com/K0oRui/UserScripts
 // @supportURL   https://github.com/K0oRui/UserScripts/issues
-// @updateURL    https://github.com/K0oRui/UserScripts/raw/refs/heads/master/dist/steamdb-emu-tools.user.js
-// @downloadURL  https://github.com/K0oRui/UserScripts/raw/refs/heads/master/dist/steamdb-emu-tools.user.js
+// @updateURL    https://github.com/K0oRui/UserScripts/raw/refs/heads/main/dist/steamdb-emu-tools.user.js
+// @downloadURL  https://github.com/K0oRui/UserScripts/raw/refs/heads/main/dist/steamdb-emu-tools.user.js
 // ==/UserScript==
 
 (() => {

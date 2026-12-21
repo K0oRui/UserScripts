@@ -11,7 +11,7 @@ The manager checks the same address for updates, so a new version reaches you wi
 
 ## RINLink
 
-[![Install RINLink](https://img.shields.io/badge/Install-RINLink-2ea44f?style=for-the-badge)](https://github.com/K0oRui/UserScripts/raw/refs/heads/master/dist/rinlink.user.js)
+[![Install RINLink](https://img.shields.io/badge/Install-RINLink-2ea44f?style=for-the-badge)](https://github.com/K0oRui/UserScripts/raw/refs/heads/main/dist/rinlink.user.js)
 
 Adds a CS.RIN.RU topic link to Steam store pages, SteamDB app pages and PCGamingWiki articles. RINLink searches cs.rin.ru for the topic that matches the game and points the link at it. A result is cached for 24 hours. When nothing matches, a banner offers to create a topic or search the forum by hand.
 
@@ -29,13 +29,13 @@ Supported sites, from the `@match` lines in [`src/rinlink/meta.json`](src/rinlin
 
 The forum entries cover the index the verification tab opens and the security check page it redirects through. Nothing else on the host runs the script.
 
-A debug build, [`rinlink-debug.user.js`](https://github.com/K0oRui/UserScripts/raw/refs/heads/master/dist/rinlink-debug.user.js), logs at debug level and adds a debug overlay. Install it instead of RINLink when a link goes wrong and you want to report it.
+A debug build, [`rinlink-debug.user.js`](https://github.com/K0oRui/UserScripts/raw/refs/heads/main/dist/rinlink-debug.user.js), logs at debug level and adds a debug overlay. Install it instead of RINLink when a link goes wrong and you want to report it.
 
 RINLink builds on two earlier projects. RoyalGamer06 and SubZeroPL wrote cs-rin-ru-enhanced-mod, and Altansar69, Reddiepoint and SubZeroPL wrote CS.RIN.RU-Enhanced-external. K0oRui rewrote and maintains this version.
 
 ## SteamDB Emu Tools
 
-[![Install SteamDB Emu Tools](https://img.shields.io/badge/Install-SteamDB_Emu_Tools-2ea44f?style=for-the-badge)](https://github.com/K0oRui/UserScripts/raw/refs/heads/master/dist/steamdb-emu-tools.user.js)
+[![Install SteamDB Emu Tools](https://img.shields.io/badge/Install-SteamDB_Emu_Tools-2ea44f?style=for-the-badge)](https://github.com/K0oRui/UserScripts/raw/refs/heads/main/dist/steamdb-emu-tools.user.js)
 
 Adds a copy button to the DLC, supported languages and achievements sections of a SteamDB app page.
 
@@ -78,7 +78,7 @@ npm run check         # prettier --check, eslint, node --test
 npm test              # node --test
 ```
 
-`npm run check` is the gate. CI runs it on every push and pull request to `master`, then rebuilds and fails when the rebuild changes `dist/`. A committed bundle has to match a fresh build.
+`npm run check` is the gate. CI runs it on every push and pull request to `main`, then rebuilds and fails when the rebuild changes `dist/`. A committed bundle has to match a fresh build.
 
 ## License
 
